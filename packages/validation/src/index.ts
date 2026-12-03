@@ -68,6 +68,38 @@ export const staffLoginSchema = z.object({
 });
 export type StaffLoginInput = z.infer<typeof staffLoginSchema>;
 
+/**
+ * The opaque challenge token issued after the password step. It is checked by
+ * length and shape only; the server decides whether it is still valid.
+ */
+export const twoFactorChallengeTokenSchema = z
+  .string()
+  .trim()
+  .min(20, "Invalid verification step")
+  .max(200, "Invalid verification step");
+
+/** A six-digit authenticator code or a formatted recovery code. */
+export const twoFactorCodeSchema = z
+  .string()
+  .trim()
+  .min(6, "Enter the 6-digit code")
+  .max(32, "Enter the 6-digit code");
+
+export const twoFactorStartSchema = z.object({
+  challengeToken: twoFactorChallengeTokenSchema,
+});
+
+export const twoFactorVerifySchema = z.object({
+  challengeToken: twoFactorChallengeTokenSchema,
+  code: twoFactorCodeSchema,
+});
+export type TwoFactorVerifyInput = z.infer<typeof twoFactorVerifySchema>;
+
+export const twoFactorDisableSchema = z.object({
+  password: z.string().min(1, "Enter your password").max(256),
+  code: twoFactorCodeSchema,
+});
+
 /** Applied when a staff password is created or reset. */
 export const staffPasswordSchema = z
   .string()

@@ -204,13 +204,51 @@ export interface StaffLoginResponse {
   expiresAt: string;
 }
 
+export const TWO_FACTOR_DIGITS = 6;
+export const TWO_FACTOR_PERIOD_SECONDS = 30;
+
+/**
+ * Returned by the password step when a second factor is still needed. No
+ * session exists yet: the client exchanges the challenge token plus a TOTP or
+ * recovery code for a session.
+ */
+export interface TwoFactorChallengeResponse {
+  status: "TWO_FACTOR_REQUIRED" | "TWO_FACTOR_ENROLLMENT_REQUIRED";
+  challengeToken: string;
+  expiresAt: string;
+}
+
+export type StaffLoginOutcome = StaffLoginResponse | TwoFactorChallengeResponse;
+
+/** Shown once when an authenticator app is being paired. */
+export interface TwoFactorEnrolmentResponse {
+  otpauthUrl: string;
+  secret: string;
+  digits: number;
+  period: number;
+}
+
+/** Recovery codes are returned once, at confirmation, and never again. */
+export interface TwoFactorConfirmationResponse extends StaffLoginResponse {
+  recoveryCodes: string[];
+}
+
 export type AuthErrorCode =
   | "INVALID_CREDENTIALS"
   | "ACCOUNT_LOCKED"
   | "ACCOUNT_SUSPENDED"
   | "TWO_FACTOR_ENROLLMENT_REQUIRED"
+  | "TWO_FACTOR_INVALID_CODE"
+  | "TWO_FACTOR_CHALLENGE_INVALID"
+  | "TWO_FACTOR_ALREADY_ENROLLED"
+  | "TWO_FACTOR_NOT_ENROLLED"
+  | "TWO_FACTOR_REQUIRED_BY_POLICY"
+  | "TWO_FACTOR_UNAVAILABLE"
   | "AUTHENTICATION_REQUIRED"
   | "SESSION_EXPIRED"
   | "PERMISSION_DENIED"
   | "CSRF_ORIGIN_REJECTED"
-  | "TOO_MANY_ATTEMPTS";
+  | "TOO_MANY_ATTEMPTS"
+  | "VALIDATION_FAILED"
+  | "NOT_FOUND"
+  | "INTERNAL_ERROR";

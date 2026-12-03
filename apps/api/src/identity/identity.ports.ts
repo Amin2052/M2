@@ -4,6 +4,10 @@ import type {
   LoginAttemptInput,
   NewSession,
   SessionRecord,
+  NewTwoFactorChallenge,
+  RecoveryCodeRecord,
+  TwoFactorChallengeRecord,
+  TwoFactorMethodRecord,
 } from "./identity.types.js";
 
 /**
@@ -45,6 +49,30 @@ export abstract class LoginAttemptRepository {
   abstract record(attempt: LoginAttemptInput): Promise<void>;
 }
 
+export abstract class TwoFactorRepository {
+  abstract findMethod(employeeId: string): Promise<TwoFactorMethodRecord | null>;
+  /** Stores a new unconfirmed secret, replacing any previous pending one. */
+  abstract savePendingMethod(employeeId: string, secretEncrypted: string): Promise<void>;
+  abstract confirmMethod(employeeId: string, at: Date): Promise<void>;
+  abstract recordCodeUsed(employeeId: string, step: number | null, at: Date): Promise<void>;
+  abstract deleteMethod(employeeId: string): Promise<void>;
+  abstract replaceRecoveryCodes(employeeId: string, codeHashes: string[], at: Date): Promise<void>;
+  abstract consumeRecoveryCode(employeeId: string, codeHash: string, at: Date): Promise<boolean>;
+  abstract listRecoveryCodes(employeeId: string): Promise<RecoveryCodeRecord[]>;
+}
+
+export abstract class TwoFactorChallengeRepository {
+  abstract create(challenge: NewTwoFactorChallenge): Promise<TwoFactorChallengeRecord>;
+  abstract findByTokenHash(tokenHash: string): Promise<TwoFactorChallengeRecord | null>;
+  abstract consume(id: string, at: Date): Promise<void>;
+  /** Increments the attempt counter and burns the challenge at the limit. */
+  abstract registerFailure(
+    id: string,
+    at: Date,
+    maxAttempts: number,
+  ): Promise<{ attempts: number; consumed: boolean }>;
+}
+
 export interface Clock {
   now(): Date;
 }
@@ -56,9 +84,16 @@ export interface AuthPolicy {
   maxFailedLogins: number;
   lockoutMinutes: number;
   loginAttemptsPerMinute: number;
+  twoFactorChallengeMinutes: number;
+  twoFactorEnrolmentMinutes: number;
+  twoFactorMaxAttempts: number;
+  twoFactorIssuer: string;
 }
 
 export const AUTH_POLICY = Symbol("identity:authPolicy");
+
+/** AES-GCM cipher for the TOTP secret, or null when no key is configured. */
+export const SECRET_CIPHER = Symbol("identity:secretCipher");
 
 export const SYSTEM_CLOCK: Clock = {
   now: () => new Date(),

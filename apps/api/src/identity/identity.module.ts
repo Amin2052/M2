@@ -10,8 +10,11 @@ import {
   CLOCK,
   EmployeeRepository,
   LoginAttemptRepository,
+  SECRET_CIPHER,
   SessionRepository,
   SYSTEM_CLOCK,
+  TwoFactorChallengeRepository,
+  TwoFactorRepository,
   type AuthPolicy,
 } from "./identity.ports.js";
 import { PasswordService } from "./password/password.service.js";
@@ -20,6 +23,13 @@ import {
   PrismaLoginAttemptRepository,
   PrismaSessionRepository,
 } from "./prisma/prisma-identity.repositories.js";
+import {
+  PrismaTwoFactorChallengeRepository,
+  PrismaTwoFactorRepository,
+} from "./prisma/prisma-two-factor.repositories.js";
+import { SessionService } from "./session/session.service.js";
+import { SecretCipher } from "./two-factor/secret-cipher.js";
+import { TwoFactorService } from "./two-factor/two-factor.service.js";
 
 @Module({
   imports: [PrismaModule],
@@ -28,9 +38,16 @@ import {
     PrismaEmployeeRepository,
     PrismaSessionRepository,
     PrismaLoginAttemptRepository,
+    PrismaTwoFactorRepository,
+    PrismaTwoFactorChallengeRepository,
     { provide: EmployeeRepository, useExisting: PrismaEmployeeRepository },
     { provide: SessionRepository, useExisting: PrismaSessionRepository },
     { provide: LoginAttemptRepository, useExisting: PrismaLoginAttemptRepository },
+    { provide: TwoFactorRepository, useExisting: PrismaTwoFactorRepository },
+    {
+      provide: TwoFactorChallengeRepository,
+      useExisting: PrismaTwoFactorChallengeRepository,
+    },
     {
       provide: PasswordService,
       inject: [ENV],
@@ -48,11 +65,32 @@ import {
         maxFailedLogins: env.STAFF_MAX_FAILED_LOGINS,
         lockoutMinutes: env.STAFF_LOCKOUT_MINUTES,
         loginAttemptsPerMinute: env.STAFF_LOGIN_ATTEMPTS_PER_MINUTE,
+        twoFactorChallengeMinutes: env.STAFF_TWO_FACTOR_CHALLENGE_MINUTES,
+        twoFactorEnrolmentMinutes: env.STAFF_TWO_FACTOR_ENROLMENT_MINUTES,
+        twoFactorMaxAttempts: env.STAFF_TWO_FACTOR_MAX_ATTEMPTS,
+        twoFactorIssuer: env.TWO_FACTOR_ISSUER,
       }),
     },
+    {
+      // AES-GCM key for the TOTP secret. Null disables 2FA endpoints with a clear
+      // 503 instead of falling back to an invented default key.
+      provide: SECRET_CIPHER,
+      inject: [ENV],
+      useFactory: (env: AppEnv): SecretCipher | null =>
+        SecretCipher.fromBase64Key(env.APP_ENCRYPTION_KEY),
+    },
     { provide: CLOCK, useValue: SYSTEM_CLOCK },
+    SessionService,
+    TwoFactorService,
     AuthService,
   ],
-  exports: [AuthService, PasswordService, EmployeeRepository, SessionRepository],
+  exports: [
+    AuthService,
+    SessionService,
+    TwoFactorService,
+    PasswordService,
+    EmployeeRepository,
+    SessionRepository,
+  ],
 })
 export class IdentityModule {}

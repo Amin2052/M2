@@ -2,40 +2,36 @@ import { Inject, Injectable } from "@nestjs/common";
 import { randomBytes } from "node:crypto";
 import { requiresTwoFactor } from "@bd/contracts";
 
-import {
-  authenticationRequired,
-  invalidCredentials,
-  sessionExpired,
-  tooManyAttempts,
-  twoFactorEnrollmentRequired,
-} from "../auth.errors.js";
+import { invalidCredentials, tooManyAttempts } from "../auth.errors.js";
 import { LoginThrottle } from "./login-throttle.js";
 import {
   AUTH_POLICY,
   CLOCK,
   EmployeeRepository,
   LoginAttemptRepository,
-  SessionRepository,
 } from "../identity.ports.js";
 import type { AuthPolicy, Clock } from "../identity.ports.js";
-import {
-  type AuthenticatedStaff,
-  type EmployeeAuthRecord,
-  type LoginFailureReason,
-  type SessionRevocationReason,
-  toStaffActor,
+import type {
+  AuthenticatedStaff,
+  EmployeeAuthRecord,
+  LoginFailureReason,
+  SessionRevocationReason,
 } from "../identity.types.js";
 import { PasswordService } from "../password/password.service.js";
-import { createOpaqueToken, hashOpaqueToken, MAX_TOKEN_LENGTH } from "../tokens/token.service.js";
+import { SessionService, type SessionContext } from "../session/session.service.js";
 
-export interface LoginContext {
-  ipAddress: string | null;
-  userAgent: string | null;
-}
+export type LoginContext = SessionContext;
 
-/** Sessions are touched at most once a minute to avoid a write per request. */
-const SESSION_TOUCH_INTERVAL_MS = 60_000;
-const MAX_USER_AGENT_LENGTH = 512;
+/**
+ * Outcome of the password step.
+ *
+ * `SECOND_FACTOR_REQUIRED` deliberately carries no session: the caller must
+ * exchange a challenge token plus a TOTP or recovery code for one, so a stolen
+ * password alone never yields an authenticated session.
+ */
+export type LoginResult =
+  | { status: "AUTHENTICATED"; session: AuthenticatedStaff }
+  | { status: "SECOND_FACTOR_REQUIRED"; employee: EmployeeAuthRecord };
 
 @Injectable()
 export class AuthService {
@@ -45,9 +41,9 @@ export class AuthService {
 
   constructor(
     private readonly employees: EmployeeRepository,
-    private readonly sessions: SessionRepository,
     private readonly loginAttempts: LoginAttemptRepository,
     private readonly passwords: PasswordService,
+    private readonly sessions: SessionService,
     @Inject(AUTH_POLICY) private readonly policy: AuthPolicy,
     @Inject(CLOCK) private readonly clock: Clock,
   ) {
@@ -56,14 +52,14 @@ export class AuthService {
   }
 
   /**
-   * Verifies credentials and opens a session. Every failure answers with the
-   * same generic error so the response cannot be used to enumerate accounts.
+   * Verifies credentials. Every failure answers with the same generic error so
+   * the response cannot be used to enumerate accounts.
    */
   async login(
     identifierInput: string,
     password: string,
     context: LoginContext,
-  ): Promise<AuthenticatedStaff> {
+  ): Promise<LoginResult> {
     const identifier = identifierInput.trim();
     const now = this.clock.now();
     const normalizedIdentifier = identifier.toLowerCase();
@@ -106,9 +102,13 @@ export class AuthService {
       throw invalidCredentials();
     }
 
-    if (this.requiresTwoFactor(employee) && !employee.hasConfirmedTwoFactor) {
+    if (this.requiresTwoFactor(employee)) {
+      // The password was correct but the account is not signed in yet: no session
+      // exists until the second factor is satisfied. The caller turns this into a
+      // LOGIN challenge, or an ENROLMENT challenge for a privileged account that
+      // has no factor yet, so a stolen password alone never yields a session.
       await this.recordAttempt(employee.id, identifier, "TWO_FACTOR_REQUIRED", context, now);
-      throw twoFactorEnrollmentRequired();
+      return { status: "SECOND_FACTOR_REQUIRED", employee };
     }
 
     if (this.passwords.needsRehash(employee.passwordHash)) {
@@ -120,81 +120,28 @@ export class AuthService {
     }
 
     await this.employees.recordSuccessfulLogin(employee.id, now);
-    const session = await this.createSession(employee, context, now);
+    const session = await this.sessions.open(employee, context);
     await this.recordAttempt(employee.id, identifier, null, context, now);
 
-    return {
-      actor: toStaffActor(employee, session.sessionId),
-      token: session.token,
-      expiresAt: session.expiresAt,
-    };
+    return { status: "AUTHENTICATED", session };
   }
 
-  /** Resolves a bearer token to an active staff actor, or throws 401. */
-  async authenticate(token: string | null | undefined): Promise<AuthenticatedStaff> {
-    if (!token || token.length > MAX_TOKEN_LENGTH) throw authenticationRequired();
-
-    const session = await this.sessions.findByTokenHash(hashOpaqueToken(token));
-    if (!session) throw authenticationRequired();
-    if (session.revokedAt) throw sessionExpired();
-
-    const now = this.clock.now();
-    if (session.expiresAt.getTime() <= now.getTime()) throw sessionExpired();
-
-    const employee = await this.employees.findById(session.employeeId);
-    if (!employee || employee.status !== "ACTIVE") throw sessionExpired();
-
-    if (now.getTime() - session.lastUsedAt.getTime() >= SESSION_TOUCH_INTERVAL_MS) {
-      await this.sessions.touch(session.id, now);
-    }
-
-    return {
-      actor: toStaffActor(employee, session.id),
-      token,
-      expiresAt: session.expiresAt,
-    };
+  authenticate(token: string | null | undefined): Promise<AuthenticatedStaff> {
+    return this.sessions.authenticate(token);
   }
 
-  /** Revokes the current session. Unknown or already-revoked tokens are a no-op. */
-  async logout(token: string | null | undefined): Promise<void> {
-    if (!token || token.length > MAX_TOKEN_LENGTH) return;
-    const session = await this.sessions.findByTokenHash(hashOpaqueToken(token));
-    if (!session || session.revokedAt) return;
-    await this.sessions.revoke(session.id, this.clock.now(), "LOGOUT");
+  logout(token: string | null | undefined): Promise<void> {
+    return this.sessions.revokeCurrent(token);
   }
 
-  /**
-   * Revokes every session for an employee. Call after a password change, a role
-   * change or a suspension so stale sessions cannot outlive the change.
-   */
-  async revokeAllForEmployee(employeeId: string, reason: SessionRevocationReason): Promise<number> {
-    return this.sessions.revokeAllForEmployee(employeeId, this.clock.now(), reason);
+  revokeAllForEmployee(employeeId: string, reason: SessionRevocationReason): Promise<number> {
+    return this.sessions.revokeAllForEmployee(employeeId, reason);
   }
 
   private requiresTwoFactor(employee: EmployeeAuthRecord): boolean {
     return (
       employee.twoFactorRequired || requiresTwoFactor(employee.isSuperAdmin, employee.permissions)
     );
-  }
-
-  private async createSession(
-    employee: EmployeeAuthRecord,
-    context: LoginContext,
-    now: Date,
-  ): Promise<{ token: string; sessionId: string; expiresAt: Date }> {
-    const token = createOpaqueToken();
-    const expiresAt = new Date(now.getTime() + this.policy.sessionTtlMinutes * 60_000);
-
-    const session = await this.sessions.create({
-      employeeId: employee.id,
-      tokenHash: hashOpaqueToken(token),
-      createdAt: now,
-      expiresAt,
-      ipAddress: context.ipAddress,
-      userAgent: context.userAgent ? context.userAgent.slice(0, MAX_USER_AGENT_LENGTH) : null,
-    });
-
-    return { token, sessionId: session.id, expiresAt };
   }
 
   private async recordAttempt(
@@ -210,7 +157,7 @@ export class AuthService {
       succeeded: failureReason === null,
       failureReason,
       ipAddress: context.ipAddress,
-      userAgent: context.userAgent ? context.userAgent.slice(0, MAX_USER_AGENT_LENGTH) : null,
+      userAgent: context.userAgent ? context.userAgent.slice(0, 512) : null,
       createdAt: now,
     });
   }

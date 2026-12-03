@@ -93,6 +93,7 @@ jobs:
             -c "SELECT extname FROM pg_extension WHERE extname IN ('pg_trgm','citext');" \
             -c "SELECT 'settings'::regclass;" \
             -c "SELECT 'employees'::regclass, 'roles'::regclass, 'permissions'::regclass, 'sessions'::regclass;" \
+            -c "SELECT 'two_factor_methods'::regclass, 'two_factor_challenges'::regclass, 'two_factor_recovery_codes'::regclass;" \
             -c "SELECT count(*) AS roles FROM roles;" \
             -c "SELECT count(*) AS permissions FROM permissions;"
 

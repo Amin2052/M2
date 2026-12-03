@@ -28,6 +28,18 @@ const envSchema = z.object({
   /** Argon2id cost. 19456 KiB / t=2 / p=1 is the OWASP minimum recommendation. */
   STAFF_ARGON2_MEMORY_KIB: z.coerce.number().int().min(8192).max(1048576).default(19456),
   STAFF_ARGON2_TIME_COST: z.coerce.number().int().min(1).max(10).default(2),
+
+  // --- Two-factor authentication (Phase 2) ---
+  /** Minimum 32 bytes; generate with `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"`. */
+  APP_ENCRYPTION_KEY: z.string().trim().min(32).optional(),
+  /** Name shown in the authenticator app next to the employee code. */
+  TWO_FACTOR_ISSUER: z.string().trim().min(1).max(64).default("BD Commerce"),
+  /** Lifetime of the login challenge issued after a correct password. */
+  STAFF_TWO_FACTOR_CHALLENGE_MINUTES: z.coerce.number().int().min(1).max(30).default(5),
+  /** Lifetime of the enrolment challenge issued to a privileged account that has no factor yet. */
+  STAFF_TWO_FACTOR_ENROLMENT_MINUTES: z.coerce.number().int().min(2).max(60).default(10),
+  /** Wrong codes accepted per challenge before it is burned. */
+  STAFF_TWO_FACTOR_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(10).default(5),
 });
 
 export type AppEnv = z.infer<typeof envSchema> & {

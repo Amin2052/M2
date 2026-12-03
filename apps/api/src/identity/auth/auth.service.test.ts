@@ -1,146 +1,22 @@
 import { describe, expect, it } from "vitest";
-import { HttpException } from "@nestjs/common";
-import { randomUUID } from "node:crypto";
 
 import { AuthService } from "./auth.service.js";
-import {
-  EmployeeRepository,
-  LoginAttemptRepository,
-  SessionRepository,
-  type AuthPolicy,
-  type Clock,
-} from "../identity.ports.js";
-import type {
-  EmployeeAuthRecord,
-  LoginAttemptInput,
-  NewSession,
-  SessionRecord,
-  SessionRevocationReason,
-} from "../identity.types.js";
+import type { AuthPolicy } from "../identity.ports.js";
+import type { AuthenticatedStaff, EmployeeAuthRecord } from "../identity.types.js";
 import { PasswordService } from "../password/password.service.js";
+import { SessionService } from "../session/session.service.js";
 import { hashOpaqueToken } from "../tokens/token.service.js";
-
-class FakeClock implements Clock {
-  constructor(public current = new Date("2026-12-03T09:00:00.000Z")) {}
-
-  now(): Date {
-    return new Date(this.current);
-  }
-
-  advanceMs(ms: number): void {
-    this.current = new Date(this.current.getTime() + ms);
-  }
-}
-
-class InMemoryEmployeeRepository extends EmployeeRepository {
-  readonly records = new Map<string, EmployeeAuthRecord>();
-
-  async findByIdentifier(identifier: string): Promise<EmployeeAuthRecord | null> {
-    const needle = identifier.toLowerCase();
-    for (const record of this.records.values()) {
-      if (record.email.toLowerCase() === needle || record.employeeCode.toLowerCase() === needle) {
-        return record;
-      }
-    }
-    return null;
-  }
-
-  async findById(id: string): Promise<EmployeeAuthRecord | null> {
-    return this.records.get(id) ?? null;
-  }
-
-  async updatePasswordHash(id: string, passwordHash: string, _at: Date): Promise<void> {
-    const record = this.records.get(id);
-    if (record) this.records.set(id, { ...record, passwordHash });
-  }
-
-  async recordSuccessfulLogin(id: string, _at: Date): Promise<void> {
-    const record = this.records.get(id);
-    if (record) {
-      this.records.set(id, { ...record, failedLoginCount: 0, lockedUntil: null });
-    }
-  }
-
-  async recordFailedLogin(
-    id: string,
-    at: Date,
-    lockAfter: number,
-    lockoutMinutes: number,
-  ): Promise<{ failedLoginCount: number; lockedUntil: Date | null }> {
-    const record = this.records.get(id);
-    if (!record) throw new Error(`Unknown employee ${id}`);
-
-    // Mirrors the repository: an expired lock starts a fresh allowance.
-    const lockExpired = record.lockedUntil !== null && record.lockedUntil.getTime() <= at.getTime();
-    const failedLoginCount = (lockExpired ? 0 : record.failedLoginCount) + 1;
-    const lockedUntil =
-      failedLoginCount >= lockAfter ? new Date(at.getTime() + lockoutMinutes * 60_000) : null;
-
-    this.records.set(id, { ...record, failedLoginCount, lockedUntil });
-    return { failedLoginCount, lockedUntil };
-  }
-}
-
-class InMemorySessionRepository extends SessionRepository {
-  readonly records = new Map<string, SessionRecord>();
-
-  async create(session: NewSession): Promise<SessionRecord> {
-    const record: SessionRecord = {
-      id: randomUUID(),
-      employeeId: session.employeeId,
-      tokenHash: session.tokenHash,
-      createdAt: session.createdAt,
-      lastUsedAt: session.createdAt,
-      expiresAt: session.expiresAt,
-      revokedAt: null,
-      revokedReason: null,
-    };
-    this.records.set(record.id, record);
-    return record;
-  }
-
-  async findByTokenHash(tokenHash: string): Promise<SessionRecord | null> {
-    for (const record of this.records.values()) {
-      if (record.tokenHash === tokenHash) return record;
-    }
-    return null;
-  }
-
-  async touch(id: string, at: Date): Promise<void> {
-    const record = this.records.get(id);
-    if (record) this.records.set(id, { ...record, lastUsedAt: at });
-  }
-
-  async revoke(id: string, at: Date, reason: SessionRevocationReason): Promise<void> {
-    const record = this.records.get(id);
-    if (record) this.records.set(id, { ...record, revokedAt: at, revokedReason: reason });
-  }
-
-  async revokeAllForEmployee(
-    employeeId: string,
-    at: Date,
-    reason: SessionRevocationReason,
-  ): Promise<number> {
-    let revoked = 0;
-    for (const [id, record] of this.records) {
-      if (record.employeeId !== employeeId || record.revokedAt) continue;
-      this.records.set(id, { ...record, revokedAt: at, revokedReason: reason });
-      revoked += 1;
-    }
-    return revoked;
-  }
-}
-
-class InMemoryLoginAttemptRepository extends LoginAttemptRepository {
-  readonly attempts: LoginAttemptInput[] = [];
-
-  async record(attempt: LoginAttemptInput): Promise<void> {
-    this.attempts.push(attempt);
-  }
-}
-
-const PASSWORD = "correct-horse-battery-staple";
-const PASSWORDS = new PasswordService({ memoryCost: 8192, timeCost: 1, parallelism: 1 });
+import {
+  FakeClock,
+  InMemoryEmployeeRepository,
+  InMemoryLoginAttemptRepository,
+  InMemorySessionRepository,
+  PASSWORD,
+  PASSWORDS,
+  authPolicy,
+  expectHttpError,
+  seedEmployee,
+} from "../testing/in-memory.testing.js";
 
 interface Harness {
   service: AuthService;
@@ -156,16 +32,11 @@ function createHarness(policyOverrides: Partial<AuthPolicy> = {}): Harness {
   const employees = new InMemoryEmployeeRepository();
   const sessions = new InMemorySessionRepository();
   const attempts = new InMemoryLoginAttemptRepository();
-  const policy: AuthPolicy = {
-    sessionTtlMinutes: 60,
-    maxFailedLogins: 3,
-    lockoutMinutes: 15,
-    loginAttemptsPerMinute: 100,
-    ...policyOverrides,
-  };
+  const policy = authPolicy(policyOverrides);
+  const sessionService = new SessionService(sessions, employees, policy, clock);
 
   return {
-    service: new AuthService(employees, sessions, attempts, PASSWORDS, policy, clock),
+    service: new AuthService(employees, attempts, PASSWORDS, sessionService, policy, clock),
     clock,
     employees,
     sessions,
@@ -174,88 +45,61 @@ function createHarness(policyOverrides: Partial<AuthPolicy> = {}): Harness {
   };
 }
 
-async function seedEmployee(
-  employees: InMemoryEmployeeRepository,
-  overrides: Partial<EmployeeAuthRecord> = {},
-): Promise<EmployeeAuthRecord> {
-  const record: EmployeeAuthRecord = {
-    id: randomUUID(),
-    employeeCode: "EMP-1001",
-    email: "manager@example.com",
-    fullName: "Store Manager",
-    passwordHash: await PASSWORDS.hash(PASSWORD),
-    roleId: randomUUID(),
-    roleName: "Store Manager",
-    status: "ACTIVE",
-    isSuperAdmin: false,
-    twoFactorRequired: false,
-    mustChangePassword: false,
-    failedLoginCount: 0,
-    lockedUntil: null,
-    hasConfirmedTwoFactor: false,
-    permissions: ["orders.view", "orders.edit"],
-    ...overrides,
-  };
-  employees.records.set(record.id, record);
-  return record;
-}
+const CONTEXT = { ipAddress: "203.0.113.10", userAgent: "vitest" };
 
-async function expectAuthError(
-  promise: Promise<unknown>,
-  status: number,
-  code: string,
-): Promise<void> {
-  await expect(promise).rejects.toBeInstanceOf(HttpException);
-  try {
-    await promise;
-  } catch (error) {
-    const http = error as HttpException;
-    expect(http.getStatus()).toBe(status);
-    expect(http.getResponse()).toMatchObject({ code });
+async function signIn(
+  harness: Harness,
+  identifier = "EMP-1001",
+  password = PASSWORD,
+): Promise<AuthenticatedStaff> {
+  const result = await harness.service.login(identifier, password, CONTEXT);
+  if (result.status !== "AUTHENTICATED") {
+    throw new Error(`Expected an authenticated session, received ${result.status}`);
   }
+  return result.session;
 }
 
 describe("AuthService.login", () => {
   it("opens a session for valid credentials and returns the actor", async () => {
-    const { service, employees, sessions } = createHarness();
-    const employee = await seedEmployee(employees);
+    const harness = createHarness();
+    const employee = await seedEmployee(harness.employees);
 
-    const result = await service.login("manager@example.com", PASSWORD, {
-      ipAddress: "203.0.113.10",
-      userAgent: "vitest",
-    });
+    const result = await harness.service.login("manager@example.com", PASSWORD, CONTEXT);
 
-    expect(result.actor.employeeId).toBe(employee.id);
-    expect(result.actor.permissions).toEqual(["orders.view", "orders.edit"]);
-    expect(result.token.length).toBeGreaterThan(40);
-    expect(sessions.records.size).toBe(1);
+    expect(result.status).toBe("AUTHENTICATED");
+    if (result.status !== "AUTHENTICATED") return;
 
-    const [stored] = [...sessions.records.values()];
-    expect(stored?.tokenHash).toBe(hashOpaqueToken(result.token));
-    expect(stored?.tokenHash).not.toBe(result.token);
-    expect(stored?.expiresAt.getTime()).toBe(result.expiresAt.getTime());
+    expect(result.session.actor.employeeId).toBe(employee.id);
+    expect(result.session.actor.permissions).toEqual(["orders.view", "orders.edit"]);
+    expect(result.session.token.length).toBeGreaterThan(40);
+    expect(harness.sessions.records.size).toBe(1);
+
+    const [stored] = [...harness.sessions.records.values()];
+    expect(stored?.tokenHash).toBe(hashOpaqueToken(result.session.token));
+    expect(stored?.tokenHash).not.toBe(result.session.token);
+    expect(stored?.expiresAt.getTime()).toBe(result.session.expiresAt.getTime());
   });
 
   it("accepts the employee code case-insensitively", async () => {
-    const { service, employees } = createHarness();
-    await seedEmployee(employees, { employeeCode: "EMP-1001" });
+    const harness = createHarness();
+    await seedEmployee(harness.employees, { employeeCode: "EMP-1001" });
 
-    await expect(
-      service.login("emp-1001", PASSWORD, { ipAddress: "203.0.113.11", userAgent: null }),
-    ).resolves.toMatchObject({ actor: { employeeCode: "EMP-1001" } });
+    const session = await signIn(harness, "emp-1001");
+
+    expect(session.actor.employeeCode).toBe("EMP-1001");
   });
 
   it("rejects an unknown identifier with a generic error and records the attempt", async () => {
-    const { service, attempts } = createHarness();
+    const harness = createHarness();
 
-    await expectAuthError(
-      service.login("nobody@example.com", PASSWORD, { ipAddress: "203.0.113.12", userAgent: null }),
+    await expectHttpError(
+      harness.service.login("nobody@example.com", PASSWORD, CONTEXT),
       401,
       "INVALID_CREDENTIALS",
     );
 
-    expect(attempts.attempts).toHaveLength(1);
-    expect(attempts.attempts[0]).toMatchObject({
+    expect(harness.attempts.attempts).toHaveLength(1);
+    expect(harness.attempts.attempts[0]).toMatchObject({
       employeeId: null,
       identifier: "nobody@example.com",
       succeeded: false,
@@ -264,152 +108,151 @@ describe("AuthService.login", () => {
   });
 
   it("rejects a wrong password, counts the failure and gives nothing away", async () => {
-    const { service, employees, attempts, sessions } = createHarness();
-    const employee = await seedEmployee(employees);
+    const harness = createHarness();
+    const employee = await seedEmployee(harness.employees);
 
-    await expectAuthError(
-      service.login("EMP-1001", "wrong-password", { ipAddress: "203.0.113.13", userAgent: null }),
+    await expectHttpError(
+      harness.service.login("EMP-1001", "wrong-password", CONTEXT),
       401,
       "INVALID_CREDENTIALS",
     );
 
-    expect(employees.records.get(employee.id)?.failedLoginCount).toBe(1);
-    expect(sessions.records.size).toBe(0);
-    expect(attempts.attempts[0]).toMatchObject({
+    expect(harness.employees.records.get(employee.id)?.failedLoginCount).toBe(1);
+    expect(harness.sessions.records.size).toBe(0);
+    expect(harness.attempts.attempts[0]).toMatchObject({
       employeeId: employee.id,
       failureReason: "INVALID_CREDENTIALS",
     });
   });
 
   it("locks the account after the configured failures and unlocks after the window", async () => {
-    const { service, employees, clock } = createHarness({ maxFailedLogins: 3, lockoutMinutes: 15 });
-    const employee = await seedEmployee(employees);
+    const harness = createHarness({ maxFailedLogins: 3, lockoutMinutes: 15 });
+    const employee = await seedEmployee(harness.employees);
 
     for (let attempt = 0; attempt < 3; attempt += 1) {
-      await expectAuthError(
-        service.login("EMP-1001", "wrong-password", { ipAddress: "203.0.113.14", userAgent: null }),
+      await expectHttpError(
+        harness.service.login("EMP-1001", "wrong-password", CONTEXT),
         401,
         "INVALID_CREDENTIALS",
       );
     }
 
-    const locked = employees.records.get(employee.id);
+    const locked = harness.employees.records.get(employee.id);
     expect(locked?.failedLoginCount).toBe(3);
     expect(locked?.lockedUntil).toBeInstanceOf(Date);
 
-    // Even the correct password is refused while locked.
-    await expectAuthError(
-      service.login("EMP-1001", PASSWORD, { ipAddress: "203.0.113.14", userAgent: null }),
+    await expectHttpError(
+      harness.service.login("EMP-1001", PASSWORD, CONTEXT),
       401,
       "INVALID_CREDENTIALS",
     );
 
-    clock.advanceMs(16 * 60_000);
+    harness.clock.advanceMs(16 * 60_000);
 
-    await expect(
-      service.login("EMP-1001", PASSWORD, { ipAddress: "203.0.113.14", userAgent: null }),
-    ).resolves.toMatchObject({ actor: { employeeId: employee.id } });
-    expect(employees.records.get(employee.id)?.failedLoginCount).toBe(0);
+    const session = await signIn(harness);
+    expect(session.actor.employeeId).toBe(employee.id);
+    expect(harness.employees.records.get(employee.id)?.failedLoginCount).toBe(0);
   });
 
   it("gives a full fresh allowance once a lockout has expired", async () => {
-    const { service, employees, clock } = createHarness({ maxFailedLogins: 3, lockoutMinutes: 15 });
-    const employee = await seedEmployee(employees);
-    const wrongPassword = { ipAddress: "203.0.113.20", userAgent: null };
+    const harness = createHarness({ maxFailedLogins: 3, lockoutMinutes: 15 });
+    const employee = await seedEmployee(harness.employees);
 
     for (let attempt = 0; attempt < 3; attempt += 1) {
-      await expectAuthError(
-        service.login("EMP-1001", "wrong-password", wrongPassword),
+      await expectHttpError(
+        harness.service.login("EMP-1001", "wrong-password", CONTEXT),
         401,
         "INVALID_CREDENTIALS",
       );
     }
 
-    clock.advanceMs(16 * 60_000);
+    harness.clock.advanceMs(16 * 60_000);
 
     // One mistake after the window must not immediately re-lock the account.
-    await expectAuthError(
-      service.login("EMP-1001", "wrong-password", wrongPassword),
+    await expectHttpError(
+      harness.service.login("EMP-1001", "wrong-password", CONTEXT),
       401,
       "INVALID_CREDENTIALS",
     );
-    const afterExpiry = employees.records.get(employee.id);
+    const afterExpiry = harness.employees.records.get(employee.id);
     expect(afterExpiry?.failedLoginCount).toBe(1);
     expect(afterExpiry?.lockedUntil).toBeNull();
 
-    await expect(service.login("EMP-1001", PASSWORD, wrongPassword)).resolves.toMatchObject({
-      actor: { employeeId: employee.id },
-    });
+    await expect(signIn(harness)).resolves.toMatchObject({ actor: { employeeId: employee.id } });
   });
 
   it("refuses suspended and disabled accounts with the same generic error", async () => {
     for (const status of ["SUSPENDED", "DISABLED"] as const) {
-      const { service, employees } = createHarness();
-      await seedEmployee(employees, { status });
+      const harness = createHarness();
+      await seedEmployee(harness.employees, { status });
 
-      await expectAuthError(
-        service.login("EMP-1001", PASSWORD, { ipAddress: "203.0.113.15", userAgent: null }),
+      await expectHttpError(
+        harness.service.login("EMP-1001", PASSWORD, CONTEXT),
         401,
         "INVALID_CREDENTIALS",
       );
     }
   });
 
-  it("enrols 2FA before allowing a privileged account to sign in", async () => {
-    const { service, employees, sessions } = createHarness();
-    await seedEmployee(employees, { isSuperAdmin: true, permissions: ["settings.edit"] });
+  it("returns a second-factor challenge instead of a session for a privileged account", async () => {
+    const harness = createHarness();
+    await seedEmployee(harness.employees, { isSuperAdmin: true, permissions: ["settings.edit"] });
 
-    await expectAuthError(
-      service.login("EMP-1001", PASSWORD, { ipAddress: "203.0.113.16", userAgent: null }),
-      403,
-      "TWO_FACTOR_ENROLLMENT_REQUIRED",
-    );
-    expect(sessions.records.size).toBe(0);
+    const result = await harness.service.login("EMP-1001", PASSWORD, CONTEXT);
 
-    const privileged = [...employees.records.values()][0];
-    if (privileged) {
-      employees.records.set(privileged.id, { ...privileged, hasConfirmedTwoFactor: true });
-    }
-
-    await expect(
-      service.login("EMP-1001", PASSWORD, { ipAddress: "203.0.113.16", userAgent: null }),
-    ).resolves.toMatchObject({ actor: { isSuperAdmin: true } });
+    expect(result.status).toBe("SECOND_FACTOR_REQUIRED");
+    expect(harness.sessions.records.size).toBe(0);
+    expect(harness.attempts.attempts[0]).toMatchObject({
+      succeeded: false,
+      failureReason: "TWO_FACTOR_REQUIRED",
+    });
   });
 
-  it("requires 2FA for a role that holds a sensitive permission", async () => {
-    const { service, employees } = createHarness();
-    await seedEmployee(employees, { permissions: ["payments.refund"] });
+  it("requires a second factor for a role that holds a sensitive permission", async () => {
+    const harness = createHarness();
+    await seedEmployee(harness.employees, { permissions: ["payments.refund"] });
 
-    await expectAuthError(
-      service.login("EMP-1001", PASSWORD, { ipAddress: "203.0.113.17", userAgent: null }),
-      403,
-      "TWO_FACTOR_ENROLLMENT_REQUIRED",
-    );
+    const result = await harness.service.login("EMP-1001", PASSWORD, CONTEXT);
+
+    expect(result.status).toBe("SECOND_FACTOR_REQUIRED");
+    expect(harness.sessions.records.size).toBe(0);
+  });
+
+  it("never opens a session at the password step for an enrolled factor", async () => {
+    const harness = createHarness();
+    const employee = await seedEmployee(harness.employees, { twoFactorRequired: true });
+    harness.employees.records.set(employee.id, { ...employee, hasConfirmedTwoFactor: true });
+
+    const result = await harness.service.login("EMP-1001", PASSWORD, CONTEXT);
+
+    // The role does not require the second check to happen inside login; the
+    // challenge is issued and the session follows the code exchange.
+    expect(result.status).toBe("SECOND_FACTOR_REQUIRED");
+    expect(harness.sessions.records.size).toBe(0);
   });
 
   it("rate limits repeated attempts per IP and per identifier", async () => {
-    const { service, employees, clock } = createHarness({ loginAttemptsPerMinute: 2 });
-    await seedEmployee(employees);
+    const harness = createHarness({ loginAttemptsPerMinute: 2 });
+    await seedEmployee(harness.employees);
 
-    const attempt = () =>
-      service.login("EMP-1001", "wrong-password", { ipAddress: "203.0.113.18", userAgent: null });
+    const attempt = () => harness.service.login("EMP-1001", "wrong-password", CONTEXT);
 
-    await expectAuthError(attempt(), 401, "INVALID_CREDENTIALS");
-    await expectAuthError(attempt(), 401, "INVALID_CREDENTIALS");
-    await expectAuthError(attempt(), 429, "TOO_MANY_ATTEMPTS");
+    await expectHttpError(attempt(), 401, "INVALID_CREDENTIALS");
+    await expectHttpError(attempt(), 401, "INVALID_CREDENTIALS");
+    await expectHttpError(attempt(), 429, "TOO_MANY_ATTEMPTS");
 
-    clock.advanceMs(61_000);
-    await expectAuthError(attempt(), 401, "INVALID_CREDENTIALS");
+    harness.clock.advanceMs(61_000);
+    await expectHttpError(attempt(), 401, "INVALID_CREDENTIALS");
   });
 
   it("re-hashes a password stored with weaker parameters", async () => {
-    const { service, employees } = createHarness();
+    const harness = createHarness();
     const weakHash = await new PasswordService({ memoryCost: 4096, timeCost: 1 }).hash(PASSWORD);
-    const employee = await seedEmployee(employees, { passwordHash: weakHash });
+    const employee = await seedEmployee(harness.employees, { passwordHash: weakHash });
 
-    await service.login("EMP-1001", PASSWORD, { ipAddress: "203.0.113.19", userAgent: null });
+    await signIn(harness);
 
-    const stored = employees.records.get(employee.id)?.passwordHash ?? "";
+    const stored = harness.employees.records.get(employee.id)?.passwordHash ?? "";
     expect(stored).not.toBe(weakHash);
     expect(PASSWORDS.needsRehash(stored)).toBe(false);
   });
@@ -417,91 +260,99 @@ describe("AuthService.login", () => {
 
 describe("AuthService.authenticate", () => {
   it("resolves a live session to the staff actor", async () => {
-    const { service, employees } = createHarness();
-    const employee = await seedEmployee(employees);
-    const login = await service.login("EMP-1001", PASSWORD, { ipAddress: null, userAgent: null });
+    const harness = createHarness();
+    const employee = await seedEmployee(harness.employees);
+    const session = await signIn(harness);
 
-    const authenticated = await service.authenticate(login.token);
+    const authenticated = await harness.service.authenticate(session.token);
 
     expect(authenticated.actor.employeeId).toBe(employee.id);
-    expect(authenticated.actor.sessionId).toBe(login.actor.sessionId);
-    expect(authenticated.expiresAt.getTime()).toBe(login.expiresAt.getTime());
+    expect(authenticated.actor.sessionId).toBe(session.actor.sessionId);
+    expect(authenticated.expiresAt.getTime()).toBe(session.expiresAt.getTime());
   });
 
   it("rejects missing, unknown and over-long tokens", async () => {
-    const { service } = createHarness();
+    const harness = createHarness();
 
-    await expectAuthError(service.authenticate(null), 401, "AUTHENTICATION_REQUIRED");
-    await expectAuthError(service.authenticate("unknown-token"), 401, "AUTHENTICATION_REQUIRED");
-    await expectAuthError(service.authenticate("x".repeat(600)), 401, "AUTHENTICATION_REQUIRED");
+    await expectHttpError(harness.service.authenticate(null), 401, "AUTHENTICATION_REQUIRED");
+    await expectHttpError(
+      harness.service.authenticate("unknown-token"),
+      401,
+      "AUTHENTICATION_REQUIRED",
+    );
+    await expectHttpError(
+      harness.service.authenticate("x".repeat(600)),
+      401,
+      "AUTHENTICATION_REQUIRED",
+    );
   });
 
   it("rejects an expired session", async () => {
-    const { service, employees, clock } = createHarness({ sessionTtlMinutes: 30 });
-    await seedEmployee(employees);
-    const login = await service.login("EMP-1001", PASSWORD, { ipAddress: null, userAgent: null });
+    const harness = createHarness({ sessionTtlMinutes: 30 });
+    await seedEmployee(harness.employees);
+    const session = await signIn(harness);
 
-    clock.advanceMs(31 * 60_000);
+    harness.clock.advanceMs(31 * 60_000);
 
-    await expectAuthError(service.authenticate(login.token), 401, "SESSION_EXPIRED");
+    await expectHttpError(harness.service.authenticate(session.token), 401, "SESSION_EXPIRED");
   });
 
   it("rejects a session whose employee was suspended", async () => {
-    const { service, employees } = createHarness();
-    const employee = await seedEmployee(employees);
-    const login = await service.login("EMP-1001", PASSWORD, { ipAddress: null, userAgent: null });
+    const harness = createHarness();
+    const employee = await seedEmployee(harness.employees);
+    const session = await signIn(harness);
 
-    employees.records.set(employee.id, { ...employee, status: "SUSPENDED" });
+    harness.employees.records.set(employee.id, { ...employee, status: "SUSPENDED" });
 
-    await expectAuthError(service.authenticate(login.token), 401, "SESSION_EXPIRED");
+    await expectHttpError(harness.service.authenticate(session.token), 401, "SESSION_EXPIRED");
   });
 
   it("touches last-used at most once a minute", async () => {
-    const { service, employees, sessions, clock } = createHarness();
-    await seedEmployee(employees);
-    const login = await service.login("EMP-1001", PASSWORD, { ipAddress: null, userAgent: null });
+    const harness = createHarness();
+    await seedEmployee(harness.employees);
+    const session = await signIn(harness);
 
-    clock.advanceMs(30_000);
-    await service.authenticate(login.token);
-    const untouched = sessions.records.get(login.actor.sessionId);
+    harness.clock.advanceMs(30_000);
+    await harness.service.authenticate(session.token);
+    const untouched = harness.sessions.records.get(session.actor.sessionId);
     expect(untouched?.lastUsedAt.getTime()).toBe(untouched?.createdAt.getTime());
 
-    clock.advanceMs(31_000);
-    await service.authenticate(login.token);
-    const touched = sessions.records.get(login.actor.sessionId);
-    expect(touched?.lastUsedAt.getTime()).toBe(clock.now().getTime());
+    harness.clock.advanceMs(31_000);
+    await harness.service.authenticate(session.token);
+    const touched = harness.sessions.records.get(session.actor.sessionId);
+    expect(touched?.lastUsedAt.getTime()).toBe(harness.clock.now().getTime());
   });
 });
 
 describe("AuthService.logout and revocation", () => {
   it("revokes the current session on logout", async () => {
-    const { service, employees, sessions } = createHarness();
-    await seedEmployee(employees);
-    const login = await service.login("EMP-1001", PASSWORD, { ipAddress: null, userAgent: null });
+    const harness = createHarness();
+    await seedEmployee(harness.employees);
+    const session = await signIn(harness);
 
-    await service.logout(login.token);
+    await harness.service.logout(session.token);
 
-    expect(sessions.records.get(login.actor.sessionId)?.revokedReason).toBe("LOGOUT");
-    await expectAuthError(service.authenticate(login.token), 401, "SESSION_EXPIRED");
+    expect(harness.sessions.records.get(session.actor.sessionId)?.revokedReason).toBe("LOGOUT");
+    await expectHttpError(harness.service.authenticate(session.token), 401, "SESSION_EXPIRED");
   });
 
   it("treats an unknown or repeated logout as a no-op", async () => {
-    const { service } = createHarness();
+    const harness = createHarness();
 
-    await expect(service.logout(null)).resolves.toBeUndefined();
-    await expect(service.logout("not-a-token")).resolves.toBeUndefined();
+    await expect(harness.service.logout(null)).resolves.toBeUndefined();
+    await expect(harness.service.logout("not-a-token")).resolves.toBeUndefined();
   });
 
   it("revokes every session after a privilege change", async () => {
-    const { service, employees } = createHarness();
-    const employee = await seedEmployee(employees);
-    const first = await service.login("EMP-1001", PASSWORD, { ipAddress: null, userAgent: null });
-    const second = await service.login("EMP-1001", PASSWORD, { ipAddress: null, userAgent: null });
+    const harness = createHarness();
+    const employee: EmployeeAuthRecord = await seedEmployee(harness.employees);
+    const first = await signIn(harness);
+    const second = await signIn(harness);
 
-    const revoked = await service.revokeAllForEmployee(employee.id, "PRIVILEGE_CHANGE");
+    const revoked = await harness.service.revokeAllForEmployee(employee.id, "PRIVILEGE_CHANGE");
     expect(revoked).toBe(2);
 
-    await expectAuthError(service.authenticate(first.token), 401, "SESSION_EXPIRED");
-    await expectAuthError(service.authenticate(second.token), 401, "SESSION_EXPIRED");
+    await expectHttpError(harness.service.authenticate(first.token), 401, "SESSION_EXPIRED");
+    await expectHttpError(harness.service.authenticate(second.token), 401, "SESSION_EXPIRED");
   });
 });

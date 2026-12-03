@@ -1,6 +1,7 @@
 import { Module } from "@nestjs/common";
-import { APP_GUARD } from "@nestjs/core";
+import { APP_FILTER, APP_GUARD } from "@nestjs/core";
 
+import { AllExceptionsFilter } from "./common/all-exceptions.filter.js";
 import { EnvModule } from "./config/env.provider.js";
 import { HealthModule } from "./health/health.module.js";
 import { IdentityModule } from "./identity/identity.module.js";
@@ -15,6 +16,8 @@ import { PrismaModule } from "./prisma/prisma.module.js";
     // unless it is explicitly marked `@Public()`.
     { provide: APP_GUARD, useClass: AuthGuard },
     { provide: APP_GUARD, useClass: PermissionsGuard },
+    // Every error leaves as the documented `ApiErrorBody` envelope.
+    { provide: APP_FILTER, useClass: AllExceptionsFilter },
   ],
 })
 export class AppModule {}

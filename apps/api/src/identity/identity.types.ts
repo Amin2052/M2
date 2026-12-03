@@ -72,6 +72,42 @@ export interface LoginAttemptInput {
   createdAt: Date;
 }
 
+export const TWO_FACTOR_PURPOSES = ["LOGIN", "ENROLMENT"] as const;
+export type TwoFactorPurpose = (typeof TWO_FACTOR_PURPOSES)[number];
+
+export interface TwoFactorMethodRecord {
+  employeeId: string;
+  secretEncrypted: string;
+  confirmedAt: Date | null;
+  /** Highest TOTP time-step already accepted, for replay protection. */
+  lastUsedStep: number | null;
+}
+
+export interface RecoveryCodeRecord {
+  id: string;
+  employeeId: string;
+  usedAt: Date | null;
+}
+
+export interface TwoFactorChallengeRecord {
+  id: string;
+  employeeId: string;
+  purpose: TwoFactorPurpose;
+  attempts: number;
+  expiresAt: Date;
+  consumedAt: Date | null;
+}
+
+export interface NewTwoFactorChallenge {
+  employeeId: string;
+  purpose: TwoFactorPurpose;
+  tokenHash: string;
+  expiresAt: Date;
+  createdAt: Date;
+  ipAddress: string | null;
+  userAgent: string | null;
+}
+
 /** Result of a successful sign-in: the actor plus the raw bearer token to set as a cookie. */
 export interface AuthenticatedStaff {
   actor: StaffActor;

@@ -119,10 +119,12 @@ model Employee {
   role                Role                 @relation(fields: [roleId], references: [id], onDelete: Restrict)
   createdBy           Employee?            @relation("EmployeeCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
   createdEmployees    Employee[]           @relation("EmployeeCreatedBy")
-  sessions            Session[]
-  passwordResetTokens PasswordResetToken[]
-  twoFactorMethods    TwoFactorMethod[]
-  loginAttempts       LoginAttempt[]
+  sessions             Session[]
+  passwordResetTokens  PasswordResetToken[]
+  twoFactorMethods     TwoFactorMethod[]
+  twoFactorChallenges  TwoFactorChallenge[]
+  recoveryCodes        TwoFactorRecoveryCode[]
+  loginAttempts        LoginAttempt[]
 
   @@index([roleId])
   @@index([createdById])
@@ -176,6 +178,8 @@ model TwoFactorMethod {
   label           String?
   confirmedAt     DateTime?     @map("confirmed_at")
   lastUsedAt      DateTime?     @map("last_used_at")
+  /// Highest TOTP time-step already accepted, so a code cannot be replayed.
+  lastUsedStep    Int?          @map("last_used_step")
   createdAt       DateTime      @default(now()) @map("created_at")
   updatedAt       DateTime      @updatedAt @map("updated_at")
 
@@ -183,6 +187,48 @@ model TwoFactorMethod {
 
   @@unique([employeeId, type])
   @@map("two_factor_methods")
+}
+
+enum TwoFactorChallengePurpose {
+  LOGIN
+  ENROLMENT
+}
+
+/// A short-lived, single-use challenge issued after the password step. Only its
+/// SHA-256 digest is stored, so a database read cannot be replayed.
+model TwoFactorChallenge {
+  id         String                   @id @default(uuid()) @db.Uuid
+  employeeId String                   @map("employee_id") @db.Uuid
+  purpose    TwoFactorChallengePurpose
+  tokenHash  String                   @unique @map("token_hash")
+  attempts   Int                      @default(0)
+  expiresAt  DateTime                 @map("expires_at")
+  consumedAt DateTime?                @map("consumed_at")
+  ipAddress  String?                  @map("ip_address") @db.Inet
+  userAgent  String?                  @map("user_agent")
+  createdAt  DateTime                 @default(now()) @map("created_at")
+
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([employeeId, purpose])
+  @@index([expiresAt])
+  @@map("two_factor_challenges")
+}
+
+/// Single-use recovery codes. Only a SHA-256 digest is stored; a code is marked
+/// used rather than deleted so an investigation can see that it existed.
+model TwoFactorRecoveryCode {
+  id         String    @id @default(uuid()) @db.Uuid
+  employeeId String    @map("employee_id") @db.Uuid
+  codeHash   String    @map("code_hash")
+  usedAt     DateTime? @map("used_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([employeeId, codeHash])
+  @@index([employeeId])
+  @@map("two_factor_recovery_codes")
 }
 
 /// Login history for staff. Kept even when the employee is removed so an

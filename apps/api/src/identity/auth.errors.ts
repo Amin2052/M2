@@ -46,11 +46,51 @@ export function permissionDenied(permission?: string): AuthException {
   );
 }
 
-export function twoFactorEnrollmentRequired(): AuthException {
+export function twoFactorChallengeInvalid(): AuthException {
+  return new AuthException(
+    HttpStatus.UNAUTHORIZED,
+    "TWO_FACTOR_CHALLENGE_INVALID",
+    "That verification step has expired. Sign in again.",
+  );
+}
+
+export function twoFactorInvalidCode(): AuthException {
+  return new AuthException(
+    HttpStatus.UNAUTHORIZED,
+    "TWO_FACTOR_INVALID_CODE",
+    "That code is not valid. Try the current code from your authenticator app.",
+  );
+}
+
+export function twoFactorAlreadyEnrolled(): AuthException {
+  return new AuthException(
+    HttpStatus.CONFLICT,
+    "TWO_FACTOR_ALREADY_ENROLLED",
+    "Two-factor authentication is already active for this account.",
+  );
+}
+
+export function twoFactorNotEnrolled(): AuthException {
+  return new AuthException(
+    HttpStatus.CONFLICT,
+    "TWO_FACTOR_NOT_ENROLLED",
+    "Two-factor authentication is not active for this account.",
+  );
+}
+
+export function twoFactorRequiredByPolicy(): AuthException {
   return new AuthException(
     HttpStatus.FORBIDDEN,
-    "TWO_FACTOR_ENROLLMENT_REQUIRED",
-    "Set up two-factor authentication before signing in.",
+    "TWO_FACTOR_REQUIRED_BY_POLICY",
+    "Your role requires two-factor authentication, so it cannot be turned off.",
+  );
+}
+
+export function twoFactorUnavailable(): AuthException {
+  return new AuthException(
+    HttpStatus.SERVICE_UNAVAILABLE,
+    "TWO_FACTOR_UNAVAILABLE",
+    "Two-factor authentication is not configured on this server.",
   );
 }
 
