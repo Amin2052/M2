@@ -1,0 +1,104 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: Lint, typecheck, test, build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install (frozen lockfile)
+        run: npm ci
+
+      - name: Format check
+        run: npm run format:check
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Unit tests
+        run: npm run test
+
+      - name: Build
+        run: npm run build
+
+  migrations:
+    name: Migrations against real PostgreSQL
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: bdcommerce
+          POSTGRES_PASSWORD: ci_only_password
+          POSTGRES_DB: bdcommerce
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U bdcommerce -d bdcommerce"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgresql://bdcommerce:ci_only_password@localhost:5432/bdcommerce?schema=public
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install (frozen lockfile)
+        run: npm ci
+
+      - name: Apply migrations to a clean database
+        working-directory: apps/api
+        run: npx prisma migrate deploy --schema prisma/schema.prisma
+
+      - name: Verify baseline tables and extensions exist
+        env:
+          PGPASSWORD: ci_only_password
+        run: |
+          psql -h localhost -U bdcommerce -d bdcommerce -v ON_ERROR_STOP=1 \
+            -c "SELECT extname FROM pg_extension WHERE extname IN ('pg_trgm','citext');" \
+            -c "SELECT 'settings'::regclass;"
+
+  secret-scan:
+    name: Secret scan and scope check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Scan for committed secrets
+        run: bash scripts/secret-scan.sh
+
+      - name: Enforce scope boundary
+        run: bash scripts/scope-check.sh

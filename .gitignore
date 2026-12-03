@@ -1,0 +1,36 @@
+# dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# builds
+dist/
+build/
+out/
+.next/
+.turbo/
+*.tsbuildinfo
+coverage/
+
+# env and secrets
+.env
+.env.*
+!.env.example
+
+# local data / uploads / test artefacts
+tmp/
+uploads/
+test-results/
+playwright-report/
+blob-report/
+*.log
+logs/
+
+# editors and OS
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# prisma generated client
+apps/api/src/generated/

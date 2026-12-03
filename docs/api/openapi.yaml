@@ -1,0 +1,86 @@
+openapi: 3.1.0
+info:
+  title: BD Commerce API
+  version: 0.1.0
+  description: |
+    Modular-monolith REST API. Phase 1 exposes only the health endpoint; domain
+    endpoints are added by the phase that owns them and documented here first.
+servers:
+  - url: http://localhost:4000/api/v1
+    description: Local development
+tags:
+  - name: Health
+paths:
+  /health:
+    get:
+      tags: [Health]
+      summary: Service health
+      operationId: getHealth
+      responses:
+        "200":
+          description: Service is running.
+          headers:
+            x-correlation-id:
+              schema:
+                type: string
+              description: Correlation identifier echoed for log tracing.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+components:
+  schemas:
+    HealthResponse:
+      type: object
+      required: [status, service, version, environment, uptimeSeconds, timestamp, checks]
+      properties:
+        status:
+          type: string
+          enum: [ok, degraded]
+        service:
+          type: string
+          enum: [api, worker, storefront, admin]
+        version:
+          type: string
+        environment:
+          type: string
+          enum: [development, test, production]
+        uptimeSeconds:
+          type: integer
+          minimum: 0
+        timestamp:
+          type: string
+          format: date-time
+        checks:
+          type: array
+          items:
+            $ref: "#/components/schemas/HealthCheck"
+    HealthCheck:
+      type: object
+      required: [name, status]
+      properties:
+        name:
+          type: string
+        status:
+          type: string
+          enum: [ok, degraded]
+        detail:
+          type: string
+    ApiErrorBody:
+      type: object
+      description: Error envelope used by every error response.
+      required: [code, message, correlationId]
+      properties:
+        code:
+          type: string
+          example: VALIDATION_FAILED
+        message:
+          type: string
+        correlationId:
+          type: string
+        fieldErrors:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              type: string

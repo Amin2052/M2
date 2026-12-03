@@ -1,0 +1,37 @@
+{
+  "name": "bd-commerce",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Bangladesh e-commerce website: customer storefront, admin panel, API and worker.",
+  "engines": {
+    "node": ">=20.9.0"
+  },
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "npm run build:packages && npm run build -w @bd/api && npm run build -w @bd/worker && npm run build -w @bd/storefront && npm run build -w @bd/admin",
+    "build:packages": "npm run build -w @bd/design-tokens && npm run build -w @bd/contracts && npm run build -w @bd/validation",
+    "typecheck": "npm run build:packages && npm run typecheck --workspaces --if-present",
+    "lint": "eslint .",
+    "test": "npm run test --workspaces --if-present",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "dev:api": "npm run dev -w @bd/api",
+    "dev:worker": "npm run dev -w @bd/worker",
+    "dev:storefront": "npm run dev -w @bd/storefront",
+    "dev:admin": "npm run dev -w @bd/admin",
+    "prisma:generate": "npm run prisma:generate -w @bd/api"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "26.6.11",
+    "eslint": "10.16.0",
+    "eslint-config-prettier": "10.1.9",
+    "globals": "17.15.0",
+    "prettier": "3.10.2",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.74.0"
+  }
+}

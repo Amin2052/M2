@@ -1,0 +1,15 @@
+{
+  "name": "@bd/contracts",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Transport-level API contracts shared by the API, worker, storefront and admin apps.",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  }
+}

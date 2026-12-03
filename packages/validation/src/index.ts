@@ -1,0 +1,59 @@
+import { z } from "zod";
+
+/** Shared input validation. Server-side validation is authoritative (workplan section 7). */
+
+export const bdLocalMobilePattern = /^01[3-9]\d{8}$/;
+export const bdE164MobilePattern = /^\+8801[3-9]\d{8}$/;
+
+/**
+ * Normalizes a Bangladesh mobile number to E.164 (`+8801XXXXXXXXX`).
+ * Accepts local `01XXXXXXXXX`, `8801XXXXXXXXX` and already-normalized input.
+ * Returns `null` when the number cannot be a Bangladesh mobile number.
+ */
+export function normalizeBangladeshPhone(input: string): string | null {
+  const compact = input.replace(/[\s\-()]/g, "");
+  if (bdLocalMobilePattern.test(compact)) {
+    return `+880${compact.slice(1)}`;
+  }
+  if (bdE164MobilePattern.test(compact)) {
+    return compact;
+  }
+  if (/^8801[3-9]\d{8}$/.test(compact)) {
+    return `+${compact}`;
+  }
+  return null;
+}
+
+export const bdPhoneSchema = z
+  .string()
+  .trim()
+  .min(1, "Phone number is required")
+  .max(20, "Phone number is too long")
+  .transform((value) => normalizeBangladeshPhone(value))
+  .refine((value): value is string => value !== null, {
+    message: "Enter a valid Bangladesh mobile number, for example 01712345678",
+  });
+
+export const localeSchema = z.enum(["en", "bn"]);
+export type SupportedLocale = z.infer<typeof localeSchema>;
+
+export const quantitySchema = z.number().int().min(1).max(99);
+
+/** Money is always an integer amount of minor units (poisha) on the wire. */
+export const moneyMinorUnitsSchema = z.number().int().min(0);
+
+export const cursorPaginationSchema = z.object({
+  cursor: z.string().trim().min(1).max(512).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+});
+export type CursorPagination = z.infer<typeof cursorPaginationSchema>;
+
+export const orderNumberSchema = z
+  .string()
+  .trim()
+  .regex(/^[A-Z0-9-]{8,32}$/, "Invalid order number");
+
+export const otpCodeSchema = z
+  .string()
+  .trim()
+  .regex(/^\d{6}$/, "Enter the 6-digit code");

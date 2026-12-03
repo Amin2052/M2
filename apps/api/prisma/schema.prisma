@@ -1,0 +1,23 @@
+// Prisma 7 schema. Domain tables are added by later phases; this file starts
+// with the infrastructure table created by the baseline migration.
+// Never alter a deployed schema by hand: add a migration under prisma/migrations.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+/// Key/value application settings managed by the admin. Typed domain settings
+/// are added in the phase that owns them.
+model Setting {
+  key       String   @id
+  value     Json
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("settings")
+}
