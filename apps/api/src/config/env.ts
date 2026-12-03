@@ -14,6 +14,20 @@ const envSchema = z.object({
     .default("/api/v1"),
   CORS_ALLOWED_ORIGINS: z.string().default("http://localhost:3000,http://localhost:3001"),
   APP_VERSION: z.string().trim().min(1).default("0.1.0"),
+
+  // --- Staff authentication (Phase 2) ---
+  /** Optional here so unit tests and `prisma generate` need no database. */
+  DATABASE_URL: z.string().trim().min(1).optional(),
+  /** Absolute lifetime of an admin session. */
+  STAFF_SESSION_TTL_MINUTES: z.coerce.number().int().min(5).max(10080).default(720),
+  /** Failed sign-ins before the account is temporarily locked. */
+  STAFF_MAX_FAILED_LOGINS: z.coerce.number().int().min(3).max(20).default(5),
+  STAFF_LOCKOUT_MINUTES: z.coerce.number().int().min(1).max(1440).default(15),
+  /** Sign-in attempts allowed per identifier and per IP address per minute. */
+  STAFF_LOGIN_ATTEMPTS_PER_MINUTE: z.coerce.number().int().min(1).max(1000).default(10),
+  /** Argon2id cost. 19456 KiB / t=2 / p=1 is the OWASP minimum recommendation. */
+  STAFF_ARGON2_MEMORY_KIB: z.coerce.number().int().min(8192).max(1048576).default(19456),
+  STAFF_ARGON2_TIME_COST: z.coerce.number().int().min(1).max(10).default(2),
 });
 
 export type AppEnv = z.infer<typeof envSchema> & {

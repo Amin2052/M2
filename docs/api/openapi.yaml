@@ -10,6 +10,7 @@ servers:
     description: Local development
 tags:
   - name: Health
+  - name: Auth
 paths:
   /health:
     get:
@@ -28,8 +29,157 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthResponse"
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Sign in as staff
+      description: |
+        Verifies the employee ID or email plus password and opens a session. The
+        bearer token is returned only as the `bd_staff_session` HttpOnly cookie.
+        Every credential failure answers 401 `INVALID_CREDENTIALS` regardless of
+        whether the account exists, is suspended or is locked.
+      operationId: staffLogin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StaffLoginRequest"
+      responses:
+        "200":
+          description: Signed in. Sets the `bd_staff_session` cookie.
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StaffSession"
+        "400":
+          description: Validation failed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBody"
+        "401":
+          description: Invalid credentials.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBody"
+        "403":
+          description: Two-factor enrolment is required before signing in.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBody"
+        "429":
+          description: Too many sign-in attempts.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBody"
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Sign out
+      description: Revokes the current session and clears the cookie.
+      operationId: staffLogout
+      security:
+        - staffSessionCookie: []
+        - staffBearer: []
+      responses:
+        "204":
+          description: Session revoked.
+        "401":
+          description: No valid session.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBody"
+  /auth/me:
+    get:
+      tags: [Auth]
+      summary: Current staff session
+      description: Returns the signed-in employee, their permissions and the session expiry.
+      operationId: staffMe
+      security:
+        - staffSessionCookie: []
+        - staffBearer: []
+      responses:
+        "200":
+          description: The current session.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StaffSession"
+        "401":
+          description: No valid session.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBody"
+
 components:
+  securitySchemes:
+    staffSessionCookie:
+      type: apiKey
+      in: cookie
+      name: bd_staff_session
+    staffBearer:
+      type: http
+      scheme: bearer
   schemas:
+    StaffLoginRequest:
+      type: object
+      required: [identifier, password]
+      properties:
+        identifier:
+          type: string
+          minLength: 3
+          maxLength: 254
+          description: Employee code or email, case-insensitive.
+        password:
+          type: string
+          minLength: 1
+          maxLength: 256
+    StaffSession:
+      type: object
+      required: [employee, expiresAt]
+      properties:
+        employee:
+          $ref: "#/components/schemas/StaffActor"
+        expiresAt:
+          type: string
+          format: date-time
+    StaffActor:
+      type: object
+      required:
+        [employeeId, employeeCode, email, fullName, roleId, roleName, isSuperAdmin, permissions]
+      properties:
+        employeeId:
+          type: string
+          format: uuid
+        employeeCode:
+          type: string
+        email:
+          type: string
+          format: email
+        fullName:
+          type: string
+        roleId:
+          type: string
+          format: uuid
+        roleName:
+          type: string
+        isSuperAdmin:
+          type: boolean
+        permissions:
+          type: array
+          items:
+            type: string
+          example: [orders.view, orders.edit]
     HealthResponse:
       type: object
       required: [status, service, version, environment, uptimeSeconds, timestamp, checks]

@@ -57,3 +57,19 @@ export const otpCodeSchema = z
   .string()
   .trim()
   .regex(/^\d{6}$/, "Enter the 6-digit code");
+
+/**
+ * Staff sign-in input. The password rule is deliberately absent: rejecting a
+ * short password at login would tell an attacker which guesses are close.
+ */
+export const staffLoginSchema = z.object({
+  identifier: z.string().trim().min(3, "Enter your employee ID or email").max(254),
+  password: z.string().min(1, "Enter your password").max(256),
+});
+export type StaffLoginInput = z.infer<typeof staffLoginSchema>;
+
+/** Applied when a staff password is created or reset. */
+export const staffPasswordSchema = z
+  .string()
+  .min(12, "Use at least 12 characters")
+  .max(256, "Use at most 256 characters");

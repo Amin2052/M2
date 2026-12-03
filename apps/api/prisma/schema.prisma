@@ -1,5 +1,5 @@
-// Prisma 7 schema. Domain tables are added by later phases; this file starts
-// with the infrastructure table created by the baseline migration.
+// Prisma 7 schema. Domain tables are added by the phase that owns their rules;
+// infrastructure tables came with the baseline migration.
 // Never alter a deployed schema by hand: add a migration under prisma/migrations.
 
 generator client {
@@ -20,4 +20,186 @@ model Setting {
   updatedAt DateTime @updatedAt @map("updated_at")
 
   @@map("settings")
+}
+
+// ---------------------------------------------------------------------------
+// Identity and access (Phase 2)
+// ---------------------------------------------------------------------------
+
+enum EmployeeStatus {
+  ACTIVE
+  SUSPENDED
+  DISABLED
+}
+
+enum SessionRevocationReason {
+  LOGOUT
+  PASSWORD_CHANGE
+  PRIVILEGE_CHANGE
+  ADMIN_REVOKE
+  ROTATED
+}
+
+enum TwoFactorType {
+  TOTP
+}
+
+enum LoginFailureReason {
+  INVALID_CREDENTIALS
+  ACCOUNT_LOCKED
+  ACCOUNT_SUSPENDED
+  TWO_FACTOR_REQUIRED
+  RATE_LIMITED
+}
+
+/// The permission catalogue. Rows mirror `PERMISSIONS` in `@bd/contracts`;
+/// the API refuses to boot in production when the two disagree.
+model Permission {
+  key         String   @id
+  resource    String
+  action      String
+  description String   @default("")
+  isSensitive Boolean  @default(false) @map("is_sensitive")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  roles RolePermission[]
+
+  @@index([resource])
+  @@map("permissions")
+}
+
+/// One role per employee. Permissions come from the role only — per-user
+/// overrides are explicitly out of scope (workplan section 1.1).
+model Role {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String   @unique
+  description String   @default("")
+  isSystem    Boolean  @default(false) @map("is_system")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  employees   Employee[]
+  permissions RolePermission[]
+
+  @@map("roles")
+}
+
+model RolePermission {
+  roleId        String     @map("role_id") @db.Uuid
+  permissionKey String     @map("permission_key")
+  createdAt     DateTime   @default(now()) @map("created_at")
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionKey], references: [key], onDelete: Cascade)
+
+  @@id([roleId, permissionKey])
+  @@index([permissionKey])
+  @@map("role_permissions")
+}
+
+model Employee {
+  id                 String         @id @default(uuid()) @db.Uuid
+  employeeCode       String         @unique @map("employee_code") @db.Citext
+  email              String         @unique @db.Citext
+  fullName           String         @map("full_name")
+  passwordHash       String         @map("password_hash")
+  roleId             String         @map("role_id") @db.Uuid
+  status             EmployeeStatus @default(ACTIVE)
+  isSuperAdmin       Boolean        @default(false) @map("is_super_admin")
+  twoFactorRequired  Boolean        @default(false) @map("two_factor_required")
+  mustChangePassword Boolean        @default(true) @map("must_change_password")
+  failedLoginCount   Int            @default(0) @map("failed_login_count")
+  lockedUntil        DateTime?      @map("locked_until")
+  lastLoginAt        DateTime?      @map("last_login_at")
+  passwordChangedAt  DateTime?      @map("password_changed_at")
+  createdById        String?        @map("created_by_id") @db.Uuid
+  createdAt          DateTime       @default(now()) @map("created_at")
+  updatedAt          DateTime       @updatedAt @map("updated_at")
+
+  role                Role                 @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  createdBy           Employee?            @relation("EmployeeCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  createdEmployees    Employee[]           @relation("EmployeeCreatedBy")
+  sessions            Session[]
+  passwordResetTokens PasswordResetToken[]
+  twoFactorMethods    TwoFactorMethod[]
+  loginAttempts       LoginAttempt[]
+
+  @@index([roleId])
+  @@index([createdById])
+  @@map("employees")
+}
+
+/// Opaque staff sessions. Only the SHA-256 hash of the bearer token is stored,
+/// so a database read cannot be replayed as a login.
+model Session {
+  id            String                   @id @default(uuid()) @db.Uuid
+  employeeId    String                   @map("employee_id") @db.Uuid
+  tokenHash     String                   @unique @map("token_hash")
+  createdAt     DateTime                 @default(now()) @map("created_at")
+  lastUsedAt    DateTime                 @default(now()) @map("last_used_at")
+  expiresAt     DateTime                 @map("expires_at")
+  revokedAt     DateTime?                @map("revoked_at")
+  revokedReason SessionRevocationReason? @map("revoked_reason")
+  ipAddress     String?                  @map("ip_address") @db.Inet
+  userAgent     String?                  @map("user_agent")
+
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([employeeId, revokedAt])
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
+model PasswordResetToken {
+  id          String    @id @default(uuid()) @db.Uuid
+  employeeId  String    @map("employee_id") @db.Uuid
+  tokenHash   String    @unique @map("token_hash")
+  expiresAt   DateTime  @map("expires_at")
+  usedAt      DateTime? @map("used_at")
+  requestedIp String?   @map("requested_ip") @db.Inet
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([employeeId])
+  @@index([expiresAt])
+  @@map("password_reset_tokens")
+}
+
+/// One TOTP method per employee for now. The shared secret is stored encrypted
+/// with the application key, never in plaintext.
+model TwoFactorMethod {
+  id              String        @id @default(uuid()) @db.Uuid
+  employeeId      String        @map("employee_id") @db.Uuid
+  type            TwoFactorType @default(TOTP)
+  secretEncrypted String        @map("secret_encrypted")
+  label           String?
+  confirmedAt     DateTime?     @map("confirmed_at")
+  lastUsedAt      DateTime?     @map("last_used_at")
+  createdAt       DateTime      @default(now()) @map("created_at")
+  updatedAt       DateTime      @updatedAt @map("updated_at")
+
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([employeeId, type])
+  @@map("two_factor_methods")
+}
+
+/// Login history for staff. Kept even when the employee is removed so an
+/// investigation is not blinded by a deleted account.
+model LoginAttempt {
+  id            String              @id @default(uuid()) @db.Uuid
+  employeeId    String?             @map("employee_id") @db.Uuid
+  identifier    String              @db.Citext
+  succeeded     Boolean             @default(false)
+  failureReason LoginFailureReason?  @map("failure_reason")
+  ipAddress     String?             @map("ip_address") @db.Inet
+  userAgent     String?             @map("user_agent")
+  createdAt     DateTime            @default(now()) @map("created_at")
+
+  employee Employee? @relation(fields: [employeeId], references: [id], onDelete: SetNull)
+
+  @@index([identifier, createdAt])
+  @@index([employeeId, createdAt])
+  @@map("login_attempts")
 }

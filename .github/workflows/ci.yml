@@ -79,13 +79,22 @@ jobs:
       - name: Apply migrations to a clean database
         run: npm run prisma:migrate:deploy -w @bd/api
 
-      - name: Verify baseline tables and extensions exist
+      - name: Build shared packages
+        run: npm run build:packages
+
+      - name: Seed permissions and system roles
+        run: npm run prisma:seed -w @bd/api
+
+      - name: Verify tables, extensions and seed data
         env:
           PGPASSWORD: ci_only_password
         run: |
           psql -h localhost -U bdcommerce -d bdcommerce -v ON_ERROR_STOP=1 \
             -c "SELECT extname FROM pg_extension WHERE extname IN ('pg_trgm','citext');" \
-            -c "SELECT 'settings'::regclass;"
+            -c "SELECT 'settings'::regclass;" \
+            -c "SELECT 'employees'::regclass, 'roles'::regclass, 'permissions'::regclass, 'sessions'::regclass;" \
+            -c "SELECT count(*) AS roles FROM roles;" \
+            -c "SELECT count(*) AS permissions FROM permissions;"
 
   secret-scan:
     name: Secret scan and scope check

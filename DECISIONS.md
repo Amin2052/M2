@@ -142,6 +142,54 @@ Verified against the npm registry on 2026-12-03:
 
 ---
 
+## ADR-009 — Staff authentication: Argon2id, opaque session tokens, server-side permissions
+
+**Date:** 2026-12-03 · **Status:** ACCEPTED · **Owner review:** no
+
+**Context.** Workplan section 7 requires separate staff authentication, Argon2id, HttpOnly/SameSite cookies, session rotation and revocation, rate limiting, deny-by-default authorisation, and mandatory 2FA for privileged roles.
+
+**Options for password hashing.** (a) `argon2` (node-gyp, needs a postinstall build step), (b) `@node-rs/argon2` 2.2.2 (Rust reference implementation shipped as prebuilt N-API binaries), (c) `hash-wasm` (pure WASM).
+
+**Options for session state.** (a) signed JWT with a short expiry, (b) opaque random token with the SHA-256 digest stored in `sessions`.
+
+**Choice.** `@node-rs/argon2` (Argon2id, 19 MiB / t=2 / p=1, configurable through `STAFF_ARGON2_*`) plus opaque 256-bit session tokens whose SHA-256 digest is the only thing stored. Sessions live in the database with an absolute TTL (`STAFF_SESSION_TTL_MINUTES`, default 12 hours), a `revoked_at`/`revoked_reason` pair and `last_used_at` touched at most once a minute. The cookie is `HttpOnly`, `SameSite=Lax`, `Secure` in production.
+
+**Rationale.** `@node-rs/argon2` needs no install script, so it works with `.npmrc` `ignore-scripts=true` (ADR-006) — the node-gyp alternative would require allow-listing a build step. Sessions must be revocable on suspension, password change and role change, which a stateless JWT cannot do without a denylist that is itself a session table; the database session is the simpler correct design at this scale. SHA-256 (not Argon2) is right for token hashing because the input is already 256 bits of uniform randomness.
+
+**Consequences.** Cookie-authenticated writes additionally require an allow-listed `Origin` header (`CORS_ALLOWED_ORIGINS`), and `SameSite=Lax` blocks cross-site form posts. Sign-in rate limiting is process-local until Redis-backed limiting lands in P2-08; the per-account database lockout (`STAFF_MAX_FAILED_LOGINS`, `STAFF_LOCKOUT_MINUTES`) is the backstop across instances.
+
+**Reversal cost.** Medium — the hashing algorithm is stored in the hash prefix and upgraded transparently on the next successful sign-in (`needsRehash`); moving to JWT would change the guard only.
+
+---
+
+## ADR-010 — Prisma 7 driver adapter, and a placeholder URL for code generation
+
+**Date:** 2026-12-03 · **Status:** ACCEPTED · **Owner review:** no
+
+**Context.** Prisma 7's `prisma-client` generator requires a driver adapter (`PrismaClientOptions` accepts `adapter` or Accelerate, and no longer `datasourceUrl`). `prisma generate` also loads `prisma.config.ts`, which failed in CI and on a fresh checkout because `DATABASE_URL` was absent.
+
+**Choice.** `@prisma/adapter-pg` 7.10.1 over the `pg` driver, constructed from `DATABASE_URL` in `PrismaService`. `prisma.config.ts` falls back to a documented placeholder URL so `generate` works without a database; every command that connects (`migrate deploy`, `db seed`, `studio`) still requires the real value.
+
+**Rationale.** Keeps the Prisma 7 requirement, keeps code generation hermetic, and fails loudly only where a connection is actually needed.
+
+**Reversal cost.** Low — the adapter is one provider in one file.
+
+---
+
+## ADR-011 — Permission catalogue in `@bd/contracts`, seeded by `prisma/seed.ts`
+
+**Date:** 2026-12-03 · **Status:** ACCEPTED · **Owner review:** no
+
+**Context.** Roles need permissions that both the API guards and the admin panel understand, and the six initial roles must exist in every environment.
+
+**Choice.** The catalogue (`PERMISSIONS`), the six system roles (`SYSTEM_ROLES`) and the 2FA sensitivity rule live in `packages/contracts/src/identity.ts`. `apps/api/prisma/seed.ts` upserts permissions and system roles idempotently, removes retired keys (their grants cascade) and contains no employee, credential or business data.
+
+**Rationale.** One source of truth for keys; a typo in a key becomes a type error rather than a silently ignored grant. There are no per-user overrides and no location scoping, per the workplan's scope lock.
+
+**Reversal cost.** Low — renaming a key needs a data migration, which is why keys are treated as stable identifiers.
+
+---
+
 ## Known accepted risk — `npm audit` high advisory
 
 **Date:** 2026-12-03 · **Status:** ACCEPTED (temporary, tracked)

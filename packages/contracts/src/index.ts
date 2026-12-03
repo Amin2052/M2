@@ -1,5 +1,7 @@
 /** Shared API transport contracts (workplan section 7). */
 
+export * from "./identity.js";
+
 export const API_V1_PREFIX = "/api/v1";
 export const API_DEFAULT_VERSION = "v1";
 
