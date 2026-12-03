@@ -40,6 +40,18 @@ const envSchema = z.object({
   STAFF_TWO_FACTOR_ENROLMENT_MINUTES: z.coerce.number().int().min(2).max(60).default(10),
   /** Wrong codes accepted per challenge before it is burned. */
   STAFF_TWO_FACTOR_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(10).default(5),
+
+  // --- Password reset (Phase 2) ---
+  /** Public origin of the admin panel, used to build reset links. */
+  ADMIN_ORIGIN: z.string().trim().url().default("http://localhost:3001"),
+  STAFF_PASSWORD_RESET_MINUTES: z.coerce.number().int().min(5).max(1440).default(30),
+
+  // --- Phone OTP (Phase 2) ---
+  OTP_TTL_SECONDS: z.coerce.number().int().min(60).max(1800).default(300),
+  OTP_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(10).default(5),
+  /** Global daily ceiling on issued codes, to bound the SMS bill. */
+  OTP_DAILY_CAP: z.coerce.number().int().min(1).max(100000).default(500),
+  OTP_REQUESTS_PER_HOUR: z.coerce.number().int().min(1).max(100).default(5),
 });
 
 export type AppEnv = z.infer<typeof envSchema> & {

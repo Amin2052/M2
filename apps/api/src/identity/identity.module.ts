@@ -10,6 +10,7 @@ import {
   CLOCK,
   EmployeeRepository,
   LoginAttemptRepository,
+  PasswordResetTokenRepository,
   SECRET_CIPHER,
   SessionRepository,
   SYSTEM_CLOCK,
@@ -21,12 +22,14 @@ import { PasswordService } from "./password/password.service.js";
 import {
   PrismaEmployeeRepository,
   PrismaLoginAttemptRepository,
+  PrismaPasswordResetTokenRepository,
   PrismaSessionRepository,
 } from "./prisma/prisma-identity.repositories.js";
 import {
   PrismaTwoFactorChallengeRepository,
   PrismaTwoFactorRepository,
 } from "./prisma/prisma-two-factor.repositories.js";
+import { PasswordResetService } from "./password-reset/password-reset.service.js";
 import { SessionService } from "./session/session.service.js";
 import { SecretCipher } from "./two-factor/secret-cipher.js";
 import { TwoFactorService } from "./two-factor/two-factor.service.js";
@@ -38,11 +41,16 @@ import { TwoFactorService } from "./two-factor/two-factor.service.js";
     PrismaEmployeeRepository,
     PrismaSessionRepository,
     PrismaLoginAttemptRepository,
+    PrismaPasswordResetTokenRepository,
     PrismaTwoFactorRepository,
     PrismaTwoFactorChallengeRepository,
     { provide: EmployeeRepository, useExisting: PrismaEmployeeRepository },
     { provide: SessionRepository, useExisting: PrismaSessionRepository },
     { provide: LoginAttemptRepository, useExisting: PrismaLoginAttemptRepository },
+    {
+      provide: PasswordResetTokenRepository,
+      useExisting: PrismaPasswordResetTokenRepository,
+    },
     { provide: TwoFactorRepository, useExisting: PrismaTwoFactorRepository },
     {
       provide: TwoFactorChallengeRepository,
@@ -82,6 +90,7 @@ import { TwoFactorService } from "./two-factor/two-factor.service.js";
     { provide: CLOCK, useValue: SYSTEM_CLOCK },
     SessionService,
     TwoFactorService,
+    PasswordResetService,
     AuthService,
   ],
   exports: [
@@ -89,6 +98,7 @@ import { TwoFactorService } from "./two-factor/two-factor.service.js";
     SessionService,
     TwoFactorService,
     PasswordService,
+    PasswordResetService,
     EmployeeRepository,
     SessionRepository,
   ],

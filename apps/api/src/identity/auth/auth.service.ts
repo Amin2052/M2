@@ -1,7 +1,9 @@
-import { Inject, Injectable } from "@nestjs/common";
+import { Inject, Injectable, Optional } from "@nestjs/common";
 import { randomBytes } from "node:crypto";
 import { requiresTwoFactor } from "@bd/contracts";
 
+import { AUDIT_ACTIONS } from "../../audit/audit.types.js";
+import { AuditService } from "../../audit/audit.service.js";
 import { invalidCredentials, tooManyAttempts } from "../auth.errors.js";
 import { LoginThrottle } from "./login-throttle.js";
 import {
@@ -46,6 +48,7 @@ export class AuthService {
     private readonly sessions: SessionService,
     @Inject(AUTH_POLICY) private readonly policy: AuthPolicy,
     @Inject(CLOCK) private readonly clock: Clock,
+    @Optional() private readonly audit?: AuditService,
   ) {
     this.throttle = new LoginThrottle(policy.loginAttemptsPerMinute, clock);
     this.timingDecoy = this.passwords.hash(randomBytes(16).toString("hex"));
@@ -92,12 +95,25 @@ export class AuthService {
 
     const passwordMatches = await this.passwords.verify(employee.passwordHash, password);
     if (!passwordMatches) {
-      await this.employees.recordFailedLogin(
+      const lockState = await this.employees.recordFailedLogin(
         employee.id,
         now,
         this.policy.maxFailedLogins,
         this.policy.lockoutMinutes,
       );
+      if (lockState.lockedUntil) {
+        await this.audit?.record({
+          actorType: "STAFF",
+          actorId: employee.id,
+          actorLabel: `${employee.employeeCode} <${employee.email}>`,
+          action: AUDIT_ACTIONS.lockoutTriggered,
+          entityType: "employee",
+          entityId: employee.id,
+          summary: `Account locked after ${lockState.failedLoginCount} failed attempts`,
+          metadata: { lockedUntil: lockState.lockedUntil.toISOString() },
+          ipAddress: context.ipAddress,
+        });
+      }
       await this.recordAttempt(employee.id, identifier, "INVALID_CREDENTIALS", context, now);
       throw invalidCredentials();
     }
@@ -159,6 +175,21 @@ export class AuthService {
       ipAddress: context.ipAddress,
       userAgent: context.userAgent ? context.userAgent.slice(0, 512) : null,
       createdAt: now,
+    });
+
+    await this.audit?.record({
+      actorType: employeeId ? "STAFF" : "SYSTEM",
+      actorId: employeeId,
+      actorLabel: identifier,
+      action: failureReason === null ? AUDIT_ACTIONS.loginSucceeded : AUDIT_ACTIONS.loginFailed,
+      entityType: "employee",
+      entityId: employeeId,
+      summary:
+        failureReason === null
+          ? "Password accepted"
+          : `Sign-in rejected: ${failureReason.toLowerCase().replaceAll("_", " ")}`,
+      metadata: { failureReason: failureReason ?? "NONE" },
+      ipAddress: context.ipAddress,
     });
   }
 }

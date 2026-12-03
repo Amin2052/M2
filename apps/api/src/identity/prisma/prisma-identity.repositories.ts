@@ -5,6 +5,7 @@ import { PrismaService } from "../../prisma/prisma.service.js";
 import {
   EmployeeRepository,
   LoginAttemptRepository,
+  PasswordResetTokenRepository,
   SessionRepository,
 } from "../identity.ports.js";
 import type {
@@ -214,4 +215,57 @@ function toSessionRecord(row: SessionRow): SessionRecord {
     revokedAt: row.revokedAt,
     revokedReason: row.revokedReason,
   };
+}
+
+@Injectable()
+export class PrismaPasswordResetTokenRepository extends PasswordResetTokenRepository {
+  constructor(private readonly prisma: PrismaService) {
+    super();
+  }
+
+  async create(input: {
+    employeeId: string;
+    tokenHash: string;
+    expiresAt: Date;
+    requestedIp: string | null;
+    createdAt: Date;
+  }): Promise<void> {
+    await this.prisma.passwordResetToken.create({
+      data: {
+        employeeId: input.employeeId,
+        tokenHash: input.tokenHash,
+        expiresAt: input.expiresAt,
+        requestedIp: input.requestedIp,
+        createdAt: input.createdAt,
+      },
+    });
+  }
+
+  async findByTokenHash(tokenHash: string): Promise<{
+    id: string;
+    employeeId: string;
+    expiresAt: Date;
+    usedAt: Date | null;
+  } | null> {
+    const row = await this.prisma.passwordResetToken.findUnique({
+      where: { tokenHash },
+      select: { id: true, employeeId: true, expiresAt: true, usedAt: true },
+    });
+    return row ?? null;
+  }
+
+  async markUsed(id: string, at: Date): Promise<void> {
+    await this.prisma.passwordResetToken.updateMany({
+      where: { id, usedAt: null },
+      data: { usedAt: at },
+    });
+  }
+
+  async invalidateForEmployee(employeeId: string, at: Date): Promise<number> {
+    const result = await this.prisma.passwordResetToken.updateMany({
+      where: { employeeId, usedAt: null },
+      data: { usedAt: at },
+    });
+    return result.count;
+  }
 }

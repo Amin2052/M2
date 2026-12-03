@@ -1,5 +1,8 @@
-import { Inject, Injectable } from "@nestjs/common";
+import { Inject, Injectable, Optional } from "@nestjs/common";
 import { requiresTwoFactor } from "@bd/contracts";
+
+import { AuditService } from "../../audit/audit.service.js";
+import { AUDIT_ACTIONS } from "../../audit/audit.types.js";
 
 import {
   authenticationRequired,
@@ -76,6 +79,7 @@ export class TwoFactorService {
     @Inject(AUTH_POLICY) private readonly policy: AuthPolicy,
     @Inject(CLOCK) private readonly clock: Clock,
     @Inject(SECRET_CIPHER) private readonly cipher: SecretCipher | null,
+    @Optional() private readonly audit?: AuditService,
   ) {}
 
   /**
@@ -167,7 +171,26 @@ export class TwoFactorService {
     const confirmed = await this.employees.findById(employee.id);
     if (!confirmed || confirmed.status !== "ACTIVE") throw authenticationRequired();
 
-    return { session: await this.sessions.open(confirmed, context), recoveryCodes };
+    const session = await this.sessions.open(confirmed, context);
+
+    await this.audit?.recordStaffAction(
+      {
+        employeeId: employee.id,
+        employeeCode: employee.employeeCode,
+        email: employee.email,
+        sessionId: session.actor.sessionId,
+      },
+      {
+        action: AUDIT_ACTIONS.twoFactorEnabled,
+        entityType: "employee",
+        entityId: employee.id,
+        summary: "Two-factor authentication enabled",
+        metadata: { recoveryCodesIssued: recoveryCodes.length },
+        ipAddress: context.ipAddress,
+      },
+    );
+
+    return { session, recoveryCodes };
   }
 
   /**
@@ -195,7 +218,26 @@ export class TwoFactorService {
 
     await this.challenges.consume(challenge.id, now);
 
-    return this.sessions.open(employee, context);
+    const session = await this.sessions.open(employee, context);
+
+    await this.audit?.recordStaffAction(
+      {
+        employeeId: employee.id,
+        employeeCode: employee.employeeCode,
+        email: employee.email,
+        sessionId: session.actor.sessionId,
+      },
+      {
+        action: AUDIT_ACTIONS.loginSucceeded,
+        entityType: "employee",
+        entityId: employee.id,
+        summary: "Second factor accepted",
+        metadata: { method: "TOTP_OR_RECOVERY" },
+        ipAddress: context.ipAddress,
+      },
+    );
+
+    return session;
   }
 
   /**
@@ -226,6 +268,20 @@ export class TwoFactorService {
 
     await this.methods.deleteMethod(employee.id);
     await this.sessions.revokeAllForEmployee(employee.id, "PRIVILEGE_CHANGE");
+
+    await this.audit?.recordStaffAction(
+      {
+        employeeId: employee.id,
+        employeeCode: employee.employeeCode,
+        email: employee.email,
+      },
+      {
+        action: AUDIT_ACTIONS.twoFactorDisabled,
+        entityType: "employee",
+        entityId: employee.id,
+        summary: "Two-factor authentication disabled",
+      },
+    );
   }
 
   private async verifySecondFactor(

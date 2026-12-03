@@ -1,16 +1,29 @@
 import { Module } from "@nestjs/common";
 import { APP_FILTER, APP_GUARD } from "@nestjs/core";
 
+import { AuditModule } from "./audit/audit.module.js";
 import { AllExceptionsFilter } from "./common/all-exceptions.filter.js";
 import { EnvModule } from "./config/env.provider.js";
 import { HealthModule } from "./health/health.module.js";
+import { NotificationsModule } from "./notifications/notifications.module.js";
+import { OtpModule } from "./otp/otp.module.js";
+import { SettingsModule } from "./settings/settings.module.js";
 import { IdentityModule } from "./identity/identity.module.js";
 import { AuthGuard } from "./identity/rbac/auth.guard.js";
 import { PermissionsGuard } from "./identity/rbac/permissions.guard.js";
 import { PrismaModule } from "./prisma/prisma.module.js";
 
 @Module({
-  imports: [EnvModule, PrismaModule, IdentityModule, HealthModule],
+  imports: [
+    EnvModule,
+    PrismaModule,
+    AuditModule,
+    NotificationsModule,
+    IdentityModule,
+    OtpModule,
+    SettingsModule,
+    HealthModule,
+  ],
   providers: [
     // Deny by default: every route needs a session and its declared permissions
     // unless it is explicitly marked `@Public()`.

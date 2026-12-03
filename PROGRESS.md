@@ -1,7 +1,7 @@
 # PROGRESS
 
 **Updated:** 2026-12-03
-**Current phase:** Phase 2 — authentication, admin access, core infrastructure (slices 1–2 complete)
+**Current phase:** Phase 2 — authentication, admin access, core infrastructure (slice 3 written, not yet run)
 **Branch:** `freebuff/ad6722a2a2d49ef56b979b97`
 
 ## Phase 1 — DONE
@@ -82,3 +82,41 @@ Read `AGENTS.md`, `WORKPLAN.md` sections 5.1 and 9.1–9.5, `DECISIONS.md`
 (ADR-009…013), `TASKS.md`, this file, `git log`, and both
 `reviews/phase-2/` reports before changing code. `WORKPLAN.md` is a condensed
 restatement until the verbatim `CM2.md` is committed (B-1).
+
+## Phase 2, slice 3 — WRITTEN, NOT VERIFIED (P2-03, P2-06, P2-07, P2-09, P2-10; P2-08 and P2-11 partial)
+
+The owner asked for the remaining code to be written without running the build or the
+test suite this round, so **none of the following has been compiled, tested or executed**.
+It is source and migrations only. Read `reviews/phase-2/slice-3-review.md` for the findings
+that must be cleared before the gate.
+
+- **Audit (P2-06).** `0004_audit` creates `audit_events` with a `BEFORE UPDATE OR DELETE`
+  trigger that raises, so the log is append-only in the database. `AuditService` redacts
+  credential-shaped keys, never throws into the caller's path, and backs
+  `GET /api/v1/audit-events` (`audit.view`, keyset pagination). Emitters: sign-in success
+  and rejection, lockout, 2FA enabled/disabled and second-factor success, password reset
+  requested/completed, settings changes, OTP issued/verified/rejected.
+- **Password reset (P2-03).** `POST /auth/password-reset/request` answers 202 for every
+  identifier and emails a single-use link (30 min, only the SHA-256 digest stored, one live
+  link per employee). `POST /auth/password-reset/confirm` stores the new Argon2id hash,
+  burns the token, invalidates the rest and revokes every session.
+- **Settings (P2-07).** `0005`-free; the Phase 1 `settings` table now has a typed registry
+  (`store.*`, `orders.*`, `inventory.*`, `security.*`, `notifications.*`) with per-key Zod
+  validation, `UNKNOWN_SETTING` rejection and before/after audit.
+- **Notifications and OTP (P2-08, partial).** `outbox_events` is written by the API and
+  relayed by the worker. `otp_challenges` stores Argon2id digests, throttles per phone and
+  IP, and enforces a global daily SMS cap. No HTTP OTP route is exposed yet; the service is
+  for checkout, wishlist and returns. **Still open:** replacing the process-local sign-in
+  throttle with Redis.
+- **Worker (P2-09).** `apps/worker` now owns the relay and delivery: `FOR UPDATE SKIP
+  LOCKED` claiming, one BullMQ job per attempt, exponential `available_at`, `DEAD` after
+  eight attempts, stale-lock recovery, and payload clearing once delivered. Without
+  `REDIS_URL` the relay stays idle and says so at startup.
+- **Admin (P2-10).** Shell with permission-filtered navigation, sign-in with the challenge
+  step, the mandatory 2FA enrolment screen (setup key, confirmation, one-time recovery
+  codes), password reset, generated settings form and the audit table.
+- **Locale (P2-11, partial).** `@bd/contracts` gains `locale.ts` (BDT from integer poisha,
+  Bangla digits, `Asia/Dhaka` dates, +880 phone normalisation) and `notifications.ts`
+  (shared copy). Per-locale storefront slugs wait for the catalog.
+- **Migrations `0004`–`0006`** were written by hand and have **not** been diffed against
+  `prisma migrate diff` this round.

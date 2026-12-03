@@ -105,3 +105,29 @@ export const staffPasswordSchema = z
   .string()
   .min(12, "Use at least 12 characters")
   .max(256, "Use at most 256 characters");
+
+/** Cursor-paginated audit trail query. */
+export const auditQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+  cursor: z.string().trim().max(200).optional(),
+  action: z.string().trim().max(120).optional(),
+  entityType: z.string().trim().max(60).optional(),
+  entityId: z.string().trim().max(120).optional(),
+  actorId: z.string().uuid().optional(),
+});
+export type AuditQueryInput = z.infer<typeof auditQuerySchema>;
+
+/**
+ * Password reset request. The identifier is only shape-checked: the endpoint
+ * answers identically whether or not the account exists.
+ */
+export const passwordResetRequestSchema = z.object({
+  identifier: z.string().trim().min(3, "Enter your employee ID or email").max(254),
+});
+export type PasswordResetRequestInput = z.infer<typeof passwordResetRequestSchema>;
+
+export const passwordResetConfirmSchema = z.object({
+  token: z.string().trim().min(20, "This reset link is not valid").max(200),
+  password: staffPasswordSchema,
+});
+export type PasswordResetConfirmInput = z.infer<typeof passwordResetConfirmSchema>;

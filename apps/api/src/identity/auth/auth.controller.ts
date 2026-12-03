@@ -3,7 +3,6 @@ import {
   Controller,
   Get,
   HttpCode,
-  HttpException,
   HttpStatus,
   Inject,
   Post,
@@ -19,18 +18,21 @@ import {
   type TwoFactorEnrolmentResponse,
 } from "@bd/contracts";
 import {
+  passwordResetConfirmSchema,
+  passwordResetRequestSchema,
   staffLoginSchema,
   twoFactorDisableSchema,
   twoFactorStartSchema,
   twoFactorVerifySchema,
 } from "@bd/validation";
 import type { CookieOptions, Request, Response } from "express";
-import type { ZodType } from "zod";
 
 import { ENV } from "../../config/env.provider.js";
 import type { AppEnv } from "../../config/env.js";
 import { normalizeIpAddress } from "../../common/request-context.js";
+import { parseInput } from "../../common/validation.js";
 import { AuthService } from "./auth.service.js";
+import { PasswordResetService } from "../password-reset/password-reset.service.js";
 import { CurrentStaff, Public } from "../rbac/auth.decorators.js";
 import { TwoFactorService } from "../two-factor/two-factor.service.js";
 import type { SessionContext } from "../session/session.service.js";
@@ -40,6 +42,7 @@ export class AuthController {
   constructor(
     private readonly authService: AuthService,
     private readonly twoFactorService: TwoFactorService,
+    private readonly passwordResetService: PasswordResetService,
     @Inject(ENV) private readonly env: AppEnv,
   ) {}
 
@@ -56,7 +59,7 @@ export class AuthController {
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
   ): Promise<StaffLoginOutcome> {
-    const input = parseBody(staffLoginSchema, body);
+    const input = parseInput(staffLoginSchema, body);
     const context = contextFrom(request);
 
     const result = await this.authService.login(input.identifier, input.password, context);
@@ -82,7 +85,7 @@ export class AuthController {
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
   ): Promise<StaffLoginResponse> {
-    const input = parseBody(twoFactorVerifySchema, body);
+    const input = parseInput(twoFactorVerifySchema, body);
 
     const session = await this.twoFactorService.completeLogin(
       input.challengeToken,
@@ -99,7 +102,7 @@ export class AuthController {
   @Post("2fa/enrol")
   @HttpCode(HttpStatus.OK)
   async startEnrolment(@Body() body: unknown): Promise<TwoFactorEnrolmentResponse> {
-    const input = parseBody(twoFactorStartSchema, body);
+    const input = parseInput(twoFactorStartSchema, body);
     return this.twoFactorService.startEnrolment(input.challengeToken);
   }
 
@@ -115,7 +118,7 @@ export class AuthController {
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
   ): Promise<TwoFactorConfirmationResponse> {
-    const input = parseBody(twoFactorVerifySchema, body);
+    const input = parseInput(twoFactorVerifySchema, body);
 
     const result = await this.twoFactorService.confirmEnrolment(
       input.challengeToken,
@@ -141,7 +144,7 @@ export class AuthController {
     @Body() body: unknown,
     @Res({ passthrough: true }) response: Response,
   ): Promise<void> {
-    const input = parseBody(twoFactorDisableSchema, body);
+    const input = parseInput(twoFactorDisableSchema, body);
 
     await this.twoFactorService.disable(staff.employeeId, input.password, input.code);
     response.clearCookie(STAFF_SESSION_COOKIE, { path: "/" });
@@ -163,6 +166,31 @@ export class AuthController {
       employee: withoutSession(staff),
       expiresAt: (request.staffSessionExpiresAt ?? new Date()).toISOString(),
     };
+  }
+
+  /**
+   * Password reset request. Answers the same way for every identifier, so the
+   * endpoint cannot be used to discover who has an account.
+   */
+  @Public()
+  @Post("password-reset/request")
+  @HttpCode(HttpStatus.ACCEPTED)
+  async requestPasswordReset(
+    @Body() body: unknown,
+    @Req() request: Request,
+  ): Promise<{ status: "ACCEPTED" }> {
+    const input = parseInput(passwordResetRequestSchema, body);
+    await this.passwordResetService.request(input.identifier, contextFrom(request));
+    return { status: "ACCEPTED" };
+  }
+
+  /** Completes a reset and revokes every existing session for the employee. */
+  @Public()
+  @Post("password-reset/confirm")
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async confirmPasswordReset(@Body() body: unknown, @Req() request: Request): Promise<void> {
+    const input = parseInput(passwordResetConfirmSchema, body);
+    await this.passwordResetService.confirm(input.token, input.password, contextFrom(request));
   }
 
   private setSessionCookie(response: Response, token: string): void {
@@ -194,30 +222,4 @@ function toLoginResponse(actor: StaffActor, expiresAt: Date): StaffLoginResponse
 function withoutSession(actor: StaffActor): StaffLoginResponse["employee"] {
   const { sessionId: _sessionId, ...employee } = actor;
   return employee;
-}
-
-function parseBody<T>(schema: ZodType<T>, body: unknown): T {
-  const parsed = schema.safeParse(body);
-  if (!parsed.success) {
-    throw new HttpException(
-      {
-        code: "VALIDATION_FAILED",
-        message: "Check the highlighted fields.",
-        fieldErrors: toFieldErrors(parsed.error.issues),
-      },
-      HttpStatus.BAD_REQUEST,
-    );
-  }
-  return parsed.data;
-}
-
-function toFieldErrors(
-  issues: ReadonlyArray<{ path: PropertyKey[]; message: string }>,
-): Record<string, string[]> {
-  const fieldErrors: Record<string, string[]> = {};
-  for (const issue of issues) {
-    const field = String(issue.path[0] ?? "form");
-    (fieldErrors[field] ??= []).push(issue.message);
-  }
-  return fieldErrors;
 }

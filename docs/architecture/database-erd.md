@@ -153,3 +153,15 @@ Two viable designs: dedicated `*_translations` tables (strong typing, more joins
 | Inquiry content                | 2 years after resolution              |
 | Abandoned carts                | 30 days                               |
 | Marketing consents             | until withdrawn plus 2 years of proof |
+
+## Phase 2 additions — audit, outbox, OTP
+
+| Table | Purpose | Key columns |
+| --- | --- | --- |
+| `audit_events` | Append-only trail of staff and system actions | `occurred_at`, `actor_type`/`actor_id`, `action`, `entity_type`/`entity_id`, `metadata`, `before`, `after`, `ip_address`, `session_id` |
+| `outbox_events` | Transactional outbox for notifications and later events | `topic`, `payload`, `status` (`PENDING`/`PROCESSING`/`PROCESSED`/`FAILED`/`DEAD`), `attempts`, `available_at`, `last_error` |
+| `otp_challenges` | Phone one-time codes | `phone`, `purpose`, `code_hash`, `attempts`/`max_attempts`, `expires_at`, `consumed_at` |
+
+`audit_events` rejects `UPDATE` and `DELETE` with a trigger (`audit_events_append_only`),
+so history cannot be rewritten by the application. `outbox_events` is claimed with
+`FOR UPDATE SKIP LOCKED`, which lets several workers run without double delivery.

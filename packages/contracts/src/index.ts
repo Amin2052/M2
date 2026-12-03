@@ -1,6 +1,8 @@
 /** Shared API transport contracts (workplan section 7). */
 
 export * from "./identity.js";
+export * from "./locale.js";
+export * from "./notifications.js";
 
 export const API_V1_PREFIX = "/api/v1";
 export const API_DEFAULT_VERSION = "v1";
@@ -38,6 +40,3 @@ export interface PaginatedResponse<T> {
   nextCursor: string | null;
 }
 
-export const SUPPORTED_LOCALES = ["en", "bn"] as const;
-export type Locale = (typeof SUPPORTED_LOCALES)[number];
-export const DEFAULT_LOCALE: Locale = "en";

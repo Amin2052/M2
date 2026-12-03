@@ -237,3 +237,59 @@ Verified against the npm registry on 2026-12-03:
 ## Open owner-input decisions
 
 D-4, D-5, D-7, D-8, D-13, D-14, D-15, D-17, D-18, D-19 require real-world facts or legal authority. They stay `OPEN` with safe configuration defaults and are listed in `OWNER_ACTIONS.md`. The agent must not invent their answers.
+
+---
+
+## ADR-014 — The audit trail is append-only in the database, not by convention
+
+**Date:** 2026-12-03 · **Status:** ACCEPTED · **Owner review:** no
+
+**Context.** Workplan section 7 requires an audit log the application cannot rewrite. A service that simply never calls `update` is one refactor away from losing that property.
+
+**Choice.** `audit_events` carries a `BEFORE UPDATE OR DELETE` trigger that raises an exception. The API writes rows through `AuditService`, which redacts anything whose key looks like a credential (password, token, code, secret, hash, cookie) before insert and never throws into the caller's path — a failed audit write is logged, not surfaced as a sign-in failure. Reads go through `GET /api/v1/audit-events`, keyset-paginated on `(occurred_at, id)` and gated by `audit.view`.
+
+**Rationale.** The guarantee is enforced where it cannot be bypassed, and the read path cannot become a second copy of the secrets the rest of the system keeps out of the database.
+
+**Reversal cost.** Medium: dropping the trigger requires a migration and destroys the property.
+
+---
+
+## ADR-015 — Retry state lives in the outbox ledger, not in the queue
+
+**Date:** 2026-12-03 · **Status:** ACCEPTED · **Owner review:** no
+
+**Context.** Notifications must survive a provider outage, a worker crash and a queue flush.
+
+**Choice.** The API writes `outbox_events` rows (topic, JSON payload, `available_at`) in the same transaction as the change that produced them. A worker relay claims due rows with `FOR UPDATE SKIP LOCKED`, increments `attempts`, enqueues a single-attempt BullMQ job, and the processor marks the row `PROCESSED` (clearing the payload, so a one-time code does not stay in the database) or `FAILED` with an exponential `available_at`. The eighth failed attempt parks the row as `DEAD`. Rows stuck `PROCESSING` past a lock timeout are returned to `FAILED` on a timer.
+
+**Rationale.** One authoritative record of what happened to every event, independent of Redis, and retries that survive a queue flush. BullMQ provides concurrency and backpressure only.
+
+**Reversal cost.** Low: the ledger is a plain table.
+
+---
+
+## ADR-016 — Settings are a typed registry, not free-form key/value
+
+**Date:** 2026-12-03 · **Status:** ACCEPTED · **Owner review:** no
+
+**Context.** The Phase 1 `settings` table is untyped JSON.
+
+**Choice.** `apps/api/src/settings/settings.registry.ts` declares every key with a Zod schema and a default. Reads merge stored rows over the defaults and **ignore** a stored value that no longer validates, so a hand-edited row degrades to documented behaviour instead of breaking a page. A patch is validated per key, unknown keys are rejected (`UNKNOWN_SETTING`), and each effective change is audited with before/after values. The admin form is generated from the API response, so adding a setting needs no client change.
+
+**Rationale.** Validation at the boundary, one source of truth for shape, and no silent corruption from an out-of-date row.
+
+**Reversal cost.** Low.
+
+---
+
+## ADR-017 — Money is integer poisha; formatting belongs to the locale module
+
+**Date:** 2026-12-03 · **Status:** ACCEPTED · **Owner review:** no
+
+**Context.** BDT prices must never drift, and the system must render English and Bangla.
+
+**Choice.** Every monetary value in the database and API is an integer number of poisha (1 BDT = 100 poisha). `packages/contracts/src/locale.ts` formats it with `Intl` (`৳1,284.50`), converts digits for `bn`, formats dates in `Asia/Dhaka`, and normalises `017…`, `880…` and `+880…` phone input to E.164. Notification copy lives in `packages/contracts/src/notifications.ts` so the API, worker and (later) admin preview render identical text.
+
+**Rationale.** No floating point in money, one locale implementation for three apps, and no chance of the SMS and the screen disagreeing.
+
+**Reversal cost.** Low for formatting; a money-unit change would be a migration.

@@ -73,6 +73,25 @@ export abstract class TwoFactorChallengeRepository {
   ): Promise<{ attempts: number; consumed: boolean }>;
 }
 
+export abstract class PasswordResetTokenRepository {
+  abstract create(input: {
+    employeeId: string;
+    tokenHash: string;
+    expiresAt: Date;
+    requestedIp: string | null;
+    createdAt: Date;
+  }): Promise<void>;
+  abstract findByTokenHash(tokenHash: string): Promise<{
+    id: string;
+    employeeId: string;
+    expiresAt: Date;
+    usedAt: Date | null;
+  } | null>;
+  abstract markUsed(id: string, at: Date): Promise<void>;
+  /** Invalidates every unused token, so only the newest link works. */
+  abstract invalidateForEmployee(employeeId: string, at: Date): Promise<number>;
+}
+
 export interface Clock {
   now(): Date;
 }
