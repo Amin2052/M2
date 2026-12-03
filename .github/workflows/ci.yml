@@ -77,8 +77,7 @@ jobs:
         run: npm ci
 
       - name: Apply migrations to a clean database
-        working-directory: apps/api
-        run: npx prisma migrate deploy --schema prisma/schema.prisma
+        run: npm run prisma:migrate:deploy -w @bd/api
 
       - name: Verify baseline tables and extensions exist
         env:

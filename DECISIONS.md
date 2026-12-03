@@ -110,7 +110,7 @@ Verified against the npm registry on 2026-12-03:
 
 **Date:** 2026-12-03 · **Status:** ACCEPTED
 
-`actions/checkout@11d5960a326750d5838078e36cf38b85af677262`, `actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020` and `actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830` (resolved from the v4 tags via the GitHub API on 2026-12-03). Workflow permissions are `contents: read`.
+`actions/checkout@11d5960a326750d5838078e36cf38b85af677262` and `actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020` (resolved from the v4 tags via the GitHub API on 2026-12-03). Dependency caching uses setup-node's built-in `cache: npm` rather than a separate cache action. Workflow permissions are `contents: read`.
 
 ---
 
