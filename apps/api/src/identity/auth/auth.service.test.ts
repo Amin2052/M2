@@ -70,11 +70,11 @@ class InMemoryEmployeeRepository extends EmployeeRepository {
     const record = this.records.get(id);
     if (!record) throw new Error(`Unknown employee ${id}`);
 
-    const failedLoginCount = record.failedLoginCount + 1;
+    // Mirrors the repository: an expired lock starts a fresh allowance.
+    const lockExpired = record.lockedUntil !== null && record.lockedUntil.getTime() <= at.getTime();
+    const failedLoginCount = (lockExpired ? 0 : record.failedLoginCount) + 1;
     const lockedUntil =
-      failedLoginCount >= lockAfter
-        ? new Date(at.getTime() + lockoutMinutes * 60_000)
-        : record.lockedUntil;
+      failedLoginCount >= lockAfter ? new Date(at.getTime() + lockoutMinutes * 60_000) : null;
 
     this.records.set(id, { ...record, failedLoginCount, lockedUntil });
     return { failedLoginCount, lockedUntil };
@@ -310,6 +310,36 @@ describe("AuthService.login", () => {
       service.login("EMP-1001", PASSWORD, { ipAddress: "203.0.113.14", userAgent: null }),
     ).resolves.toMatchObject({ actor: { employeeId: employee.id } });
     expect(employees.records.get(employee.id)?.failedLoginCount).toBe(0);
+  });
+
+  it("gives a full fresh allowance once a lockout has expired", async () => {
+    const { service, employees, clock } = createHarness({ maxFailedLogins: 3, lockoutMinutes: 15 });
+    const employee = await seedEmployee(employees);
+    const wrongPassword = { ipAddress: "203.0.113.20", userAgent: null };
+
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      await expectAuthError(
+        service.login("EMP-1001", "wrong-password", wrongPassword),
+        401,
+        "INVALID_CREDENTIALS",
+      );
+    }
+
+    clock.advanceMs(16 * 60_000);
+
+    // One mistake after the window must not immediately re-lock the account.
+    await expectAuthError(
+      service.login("EMP-1001", "wrong-password", wrongPassword),
+      401,
+      "INVALID_CREDENTIALS",
+    );
+    const afterExpiry = employees.records.get(employee.id);
+    expect(afterExpiry?.failedLoginCount).toBe(1);
+    expect(afterExpiry?.lockedUntil).toBeNull();
+
+    await expect(service.login("EMP-1001", PASSWORD, wrongPassword)).resolves.toMatchObject({
+      actor: { employeeId: employee.id },
+    });
   });
 
   it("refuses suspended and disabled accounts with the same generic error", async () => {

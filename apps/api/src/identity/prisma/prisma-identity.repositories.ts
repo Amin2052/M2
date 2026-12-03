@@ -87,20 +87,33 @@ export class PrismaEmployeeRepository extends EmployeeRepository {
   ): Promise<{ failedLoginCount: number; lockedUntil: Date | null }> {
     const lockedUntil = new Date(at.getTime() + lockoutMinutes * 60_000);
 
-    // One atomic statement: concurrent wrong guesses cannot lose a count, and
-    // the lock is applied in the same write that reaches the threshold.
+    // One atomic statement: concurrent wrong guesses cannot lose a count, the
+    // lock is applied in the same write that reaches the threshold, and an
+    // expired lock starts a fresh allowance instead of locking on the next
+    // single mistake.
     const rows = await this.prisma.$queryRaw<
       Array<{ failed_login_count: number; locked_until: Date | null }>
     >`
-      UPDATE "employees"
-      SET "failed_login_count" = "failed_login_count" + 1,
+      WITH "current" AS (
+        SELECT
+          "id",
+          CASE
+            WHEN "locked_until" IS NOT NULL AND "locked_until" <= ${at}::timestamp(3) THEN 0
+            ELSE "failed_login_count"
+          END AS "effective_count"
+        FROM "employees"
+        WHERE "id" = ${id}::uuid
+      )
+      UPDATE "employees" AS "employee"
+      SET "failed_login_count" = "current"."effective_count" + 1,
           "locked_until" = CASE
-            WHEN "failed_login_count" + 1 >= ${lockAfter} THEN ${lockedUntil}::timestamp(3)
-            ELSE "locked_until"
+            WHEN "current"."effective_count" + 1 >= ${lockAfter} THEN ${lockedUntil}::timestamp(3)
+            ELSE NULL
           END,
           "updated_at" = ${at}::timestamp(3)
-      WHERE "id" = ${id}::uuid
-      RETURNING "failed_login_count", "locked_until"
+      FROM "current"
+      WHERE "employee"."id" = "current"."id"
+      RETURNING "employee"."failed_login_count", "employee"."locked_until"
     `;
 
     const [row] = rows;
