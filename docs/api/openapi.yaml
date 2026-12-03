@@ -34,10 +34,13 @@ paths:
       tags: [Auth]
       summary: Sign in as staff
       description: |
-        Verifies the employee ID or email plus password and opens a session. The
-        bearer token is returned only as the `bd_staff_session` HttpOnly cookie.
-        Every credential failure answers 401 `INVALID_CREDENTIALS` regardless of
-        whether the account exists, is suspended or is locked.
+        Verifies the employee ID or email plus password. A plain account receives
+        a session in the `bd_staff_session` HttpOnly cookie. An account that
+        requires a second factor receives a challenge instead and no cookie: it
+        must exchange the challenge for a session at `/auth/2fa/login`, or enrol
+        first at `/auth/2fa/enrol` when it has no factor yet. Every credential
+        failure answers 401 `INVALID_CREDENTIALS` regardless of whether the
+        account exists, is suspended or is locked.
       operationId: staffLogin
       requestBody:
         required: true
@@ -47,15 +50,18 @@ paths:
               $ref: "#/components/schemas/StaffLoginRequest"
       responses:
         "200":
-          description: Signed in. Sets the `bd_staff_session` cookie.
+          description: Either a signed-in session (cookie set) or a second-factor challenge.
           headers:
             Set-Cookie:
               schema:
                 type: string
+              description: Present only when the password step completed the sign-in.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/StaffSession"
+                oneOf:
+                  - $ref: "#/components/schemas/StaffSession"
+                  - $ref: "#/components/schemas/TwoFactorChallenge"
         "400":
           description: Validation failed.
           content:
@@ -64,12 +70,6 @@ paths:
                 $ref: "#/components/schemas/ApiErrorBody"
         "401":
           description: Invalid credentials.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorBody"
-        "403":
-          description: Two-factor enrolment is required before signing in.
           content:
             application/json:
               schema:
@@ -121,6 +121,175 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiErrorBody"
 
+  /auth/2fa/login:
+    post:
+      tags: [Auth]
+      summary: Complete a sign-in with a second factor
+      description: |
+        Exchanges the `TWO_FACTOR_REQUIRED` challenge plus a current TOTP code, or
+        an unused recovery code, for a session. A code is accepted once: TOTP
+        time-steps are recorded and recovery codes are marked used. The challenge
+        is burned after the configured number of wrong codes.
+      operationId: staffTwoFactorLogin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TwoFactorVerifyRequest"
+      responses:
+        "200":
+          description: Signed in. Sets the `bd_staff_session` cookie.
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StaffSession"
+        "400":
+          description: Validation failed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBody"
+        "401":
+          description: The challenge is invalid, expired or the code is wrong.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBody"
+        "409":
+          description: The account has no confirmed second factor.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBody"
+  /auth/2fa/enrol:
+    post:
+      tags: [Auth]
+      summary: Start pairing an authenticator app
+      description: |
+        Uses a `TWO_FACTOR_ENROLLMENT_REQUIRED` challenge to create a pending TOTP
+        secret. The secret is stored encrypted with `APP_ENCRYPTION_KEY`; the
+        response is the only time it is returned.
+      operationId: staffTwoFactorEnrol
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TwoFactorStartRequest"
+      responses:
+        "200":
+          description: Pairing details.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TwoFactorEnrolment"
+        "400":
+          description: Validation failed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBody"
+        "401":
+          description: The challenge is invalid, expired or already used.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBody"
+        "409":
+          description: The account already has a confirmed second factor.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBody"
+        "503":
+          description: No `APP_ENCRYPTION_KEY` is configured on the server.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBody"
+  /auth/2fa/enrol/confirm:
+    post:
+      tags: [Auth]
+      summary: Confirm pairing and open the first session
+      description: |
+        Verifies a code from the authenticator app, activates the factor, returns
+        the ten single-use recovery codes (only digests are stored) and sets the
+        session cookie.
+      operationId: staffTwoFactorConfirm
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TwoFactorVerifyRequest"
+      responses:
+        "201":
+          description: Two-factor authentication is active; recovery codes are shown once.
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TwoFactorConfirmation"
+        "400":
+          description: Validation failed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBody"
+        "401":
+          description: The challenge is invalid or the code is wrong.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBody"
+  /auth/2fa/disable:
+    post:
+      tags: [Auth]
+      summary: Turn two-factor authentication off
+      description: |
+        Requires the current password and a valid code. Refused with
+        `TWO_FACTOR_REQUIRED_BY_POLICY` when the role requires 2FA. Every session
+        is revoked afterwards, because the account now has one factor only.
+      operationId: staffTwoFactorDisable
+      security:
+        - staffSessionCookie: []
+        - staffBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TwoFactorDisableRequest"
+      responses:
+        "204":
+          description: Two-factor authentication is off and all sessions are revoked.
+        "401":
+          description: Wrong password or invalid code.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBody"
+        "403":
+          description: The role requires two-factor authentication.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBody"
+        "409":
+          description: Two-factor authentication is not active.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBody"
+
 components:
   securitySchemes:
     staffSessionCookie:
@@ -131,6 +300,72 @@ components:
       type: http
       scheme: bearer
   schemas:
+    TwoFactorChallenge:
+      type: object
+      description: Issued instead of a session when a second factor is required.
+      required: [status, challengeToken, expiresAt]
+      properties:
+        status:
+          type: string
+          enum: [TWO_FACTOR_REQUIRED, TWO_FACTOR_ENROLLMENT_REQUIRED]
+        challengeToken:
+          type: string
+          description: Single-use token to present with the code.
+        expiresAt:
+          type: string
+          format: date-time
+    TwoFactorVerifyRequest:
+      type: object
+      required: [challengeToken, code]
+      properties:
+        challengeToken:
+          type: string
+        code:
+          type: string
+          description: Six digits from the authenticator app, or a recovery code.
+          example: "287082"
+    TwoFactorStartRequest:
+      type: object
+      required: [challengeToken]
+      properties:
+        challengeToken:
+          type: string
+    TwoFactorEnrolment:
+      type: object
+      required: [otpauthUrl, secret, digits, period]
+      properties:
+        otpauthUrl:
+          type: string
+          example: otpauth://totp/BD%20Commerce:EMP-1001?secret=...&issuer=BD%20Commerce
+        secret:
+          type: string
+          description: Base32 secret, returned once for manual entry.
+        digits:
+          type: integer
+          example: 6
+        period:
+          type: integer
+          example: 30
+    TwoFactorConfirmation:
+      allOf:
+        - $ref: "#/components/schemas/StaffSession"
+        - type: object
+          required: [recoveryCodes]
+          properties:
+            recoveryCodes:
+              type: array
+              description: Single-use codes, shown once and stored only as digests.
+              items:
+                type: string
+              example: [ABCD-EFGH-JKLM-NPQR]
+    TwoFactorDisableRequest:
+      type: object
+      required: [password, code]
+      properties:
+        password:
+          type: string
+        code:
+          type: string
     StaffLoginRequest:
       type: object
       required: [identifier, password]

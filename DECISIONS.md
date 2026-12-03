@@ -190,6 +190,40 @@ Verified against the npm registry on 2026-12-03:
 
 ---
 
+## ADR-012 — TOTP through `otpauth`, AES-256-GCM at rest, purpose-bound challenges
+
+**Date:** 2026-12-03 · **Status:** ACCEPTED · **Owner review:** no
+
+**Context.** Workplan section 2 requires mandatory 2FA for Super Admin and any role holding refund, settings or staff permissions, with hashed single-use recovery codes. Sections 7 and 10 add that credentials are never stored in plaintext, replay must be blocked, and a six-digit space must not be walkable.
+
+**Options for TOTP.** (a) `otpauth@9.6.0` (pure ESM/CJS, one dependency — `@noble/hashes`), (b) `otplib@13.6.0` (larger tree), (c) hand-rolled RFC 6238 on `node:crypto`.
+
+**Options for the login continuation.** (a) issue a restricted session before the factor is checked, (b) issue a short-lived single-use challenge and no session until the factor succeeds.
+
+**Choice.** `otpauth` with SHA-1 / 6 digits / 30 seconds and a ±1 step window; the secret is encrypted with AES-256-GCM under `APP_ENCRYPTION_KEY` (32 bytes, base64); the completion step uses a purpose-bound (`LOGIN` / `ENROLMENT`) challenge stored as a SHA-256 digest in `two_factor_challenges`, valid for 5 or 10 minutes and burned after 5 wrong codes. Accepted TOTP steps are recorded in `two_factor_methods.last_used_step` and rejected by `afterCounter`, so a code cannot be replayed inside its window. Recovery codes are 16 characters from a 32-symbol alphabet (80 bits), shown once, stored as SHA-256 digests in `two_factor_recovery_codes` and marked used on acceptance.
+
+**Rationale.** `otpauth` is small, maintained and implements the RFC rather than us inventing one; `@noble/hashes` is the audited HMAC underneath. Option (b) for the continuation means a stolen password never yields a session: there is no session row to leak, revoke or forget to restrict. The challenge table costs one row per sign-in attempt and makes purpose confusion (using an enrolment ticket to log in, or vice versa) a hard error.
+
+**Consequences.** `APP_ENCRYPTION_KEY` must be provisioned by the owner in every real environment; when it is absent the 2FA endpoints answer 503 `TWO_FACTOR_UNAVAILABLE` instead of degrading quietly, so no session is ever issued without a working second factor. Rotating the key invalidates stored secrets (employees re-enrol).
+
+**Reversal cost.** Medium — the algorithm and parameters travel with the stored secret only in the authenticator URI, so a future change requires re-enrolment.
+
+---
+
+## ADR-013 — Global exception filter produces the documented error envelope
+
+**Date:** 2026-12-03 · **Status:** ACCEPTED · **Owner review:** no
+
+**Context.** `ApiErrorBody` declares `{ code, message, correlationId, fieldErrors? }`, and the Phase 2 slice-1 review (finding L1) noted that thrown exceptions did not carry `correlationId`.
+
+**Choice.** `AllExceptionsFilter` is registered as `APP_FILTER`. It reads the correlation ID the middleware stored on `response.locals`, preserves a structured `{ code, message, fieldErrors }` body from a thrown `HttpException`, derives a code from the status for string exceptions, and answers any unhandled error with a generic 500 `INTERNAL_ERROR` while logging the real message and stack under the same correlation ID.
+
+**Rationale.** One place decides what a client sees, so a driver error, a query fragment or a path can never leak, and an operator can join a user report to a log line by correlation ID alone.
+
+**Reversal cost.** Low.
+
+---
+
 ## Known accepted risk — `npm audit` high advisory
 
 **Date:** 2026-12-03 · **Status:** ACCEPTED (temporary, tracked)

@@ -87,22 +87,25 @@ erDiagram
 
 ## Identity and access tables (migration `0002_identity`)
 
-| Table                   | Purpose                                                          | Notes                                                                                                    |
-| ----------------------- | ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `employees`             | Staff accounts                                                   | `employee_code` and `email` are `citext` (case-insensitive unique); Argon2id hash; one `role_id`         |
-| `roles`                 | One role per employee                                            | Six system roles seeded; `is_system` marks rows the UI must not delete                                   |
-| `permissions`           | Permission catalogue, mirroring `PERMISSIONS` in `@bd/contracts` | `key` is `<resource>.<action>`; `is_sensitive` drives the 2FA requirement                                |
-| `role_permissions`      | Grants                                                           | Composite primary key; `ON DELETE CASCADE` from both sides                                               |
-| `sessions`              | Opaque staff sessions                                            | Only the SHA-256 digest is stored; `revoked_at`, `revoked_reason`, `last_used_at`; `INET` client address |
-| `password_reset_tokens` | Single-use reset tokens                                          | Only the digest is stored; `used_at`, `expires_at`                                                       |
-| `two_factor_methods`    | TOTP enrolment                                                   | One row per employee and type; the shared secret is stored encrypted, never plaintext                    |
-| `login_attempts`        | Staff login history                                              | Survives employee deletion (`ON DELETE SET NULL`) so an investigation is not blinded                     |
+| Table                       | Purpose                                                          | Notes                                                                                                                 |
+| --------------------------- | ---------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `employees`                 | Staff accounts                                                   | `employee_code` and `email` are `citext` (case-insensitive unique); Argon2id hash; one `role_id`                      |
+| `roles`                     | One role per employee                                            | Six system roles seeded; `is_system` marks rows the UI must not delete                                                |
+| `permissions`               | Permission catalogue, mirroring `PERMISSIONS` in `@bd/contracts` | `key` is `<resource>.<action>`; `is_sensitive` drives the 2FA requirement                                             |
+| `role_permissions`          | Grants                                                           | Composite primary key; `ON DELETE CASCADE` from both sides                                                            |
+| `sessions`                  | Opaque staff sessions                                            | Only the SHA-256 digest is stored; `revoked_at`, `revoked_reason`, `last_used_at`; `INET` client address              |
+| `password_reset_tokens`     | Single-use reset tokens                                          | Only the digest is stored; `used_at`, `expires_at`                                                                    |
+| `two_factor_methods`        | TOTP enrolment                                                   | One row per employee and type; the shared secret is stored encrypted, never plaintext; `last_used_step` blocks replay |
+| `two_factor_challenges`     | Single-use login/enrolment challenge                             | Only the digest is stored; purpose-bound, expiring, burned after the attempt limit                                    |
+| `two_factor_recovery_codes` | Single-use recovery codes                                        | Only digests are stored; a used code is marked, not deleted                                                           |
+| `login_attempts`            | Staff login history                                              | Survives employee deletion (`ON DELETE SET NULL`) so an investigation is not blinded                                  |
 
 Additional constraints written by hand (Prisma cannot express them):
 
 ```sql
 ALTER TABLE employees ADD CONSTRAINT employees_failed_login_count_check CHECK (failed_login_count >= 0);
 ALTER TABLE sessions  ADD CONSTRAINT sessions_expiry_check CHECK (expires_at > created_at);
+ALTER TABLE two_factor_challenges ADD CONSTRAINT two_factor_challenges_attempts_check CHECK (attempts >= 0);
 ```
 
 Staff sessions and login attempts are retained for 90 days (see retention notes below); a purge job arrives with the operations phase.

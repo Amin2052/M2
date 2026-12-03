@@ -23,27 +23,33 @@ Status: `DONE` · `IN PROGRESS` · `TODO` · `BLOCKED`
 
 ### Slice 1 — Identity schema, staff sign-in, sessions, permission guards — DONE
 
-| ID    | Task                                                    | Status | Evidence                                                                                                                          |
-| ----- | ------------------------------------------------------- | ------ | --------------------------------------------------------------------------------------------------------------------------------- |
-| P2-01 | `employees`/`roles`/`permissions` schema + migration    | DONE   | `prisma/migrations/0002_identity`, `prisma/schema.prisma`; SQL statement-by-statement equal to `prisma migrate diff` output (B-2) |
-| P2-02 | Staff login/logout, sessions, revocation, login history | DONE   | `identity/auth/auth.service.ts` plus service tests; live `POST /auth/login`, `POST /auth/logout`, `GET /auth/me` wired            |
-| P2-04 | RBAC guards and permission policy service               | DONE   | `identity/rbac/*` plus guard and policy tests; guards registered globally (`APP_GUARD`), deny by default                          |
-| P2-00 | Permission catalogue and system-role seed               | DONE   | `packages/contracts/src/identity.ts`, `apps/api/prisma/seed.ts`; seed step added to the CI migrations job                         |
+| ID    | Task                                                    | Status | Evidence                                                                                                   |
+| ----- | ------------------------------------------------------- | ------ | ---------------------------------------------------------------------------------------------------------- |
+| P2-01 | `employees`/`roles`/`permissions` schema + migration    | DONE   | `prisma/migrations/0002_identity`, `prisma/schema.prisma`; SQL equal to `prisma migrate diff` output (B-2) |
+| P2-02 | Staff login/logout, sessions, revocation, login history | DONE   | `identity/auth/auth.service.ts`, `identity/session/session.service.ts`; service tests                      |
+| P2-04 | RBAC guards and permission policy service               | DONE   | `identity/rbac/*` plus guard and policy tests; guards registered as `APP_GUARD`, deny by default           |
+| P2-00 | Permission catalogue and system-role seed               | DONE   | `packages/contracts/src/identity.ts`, `apps/api/prisma/seed.ts`; seed step in the CI migrations job        |
 
-Outstanding in this slice, recorded honestly: the migration and the seed have **not** been executed against a real PostgreSQL from this VM (B-2); CI applies them and now verifies the seeded row counts. `POST /auth/login` with a reachable database is untested end to end for the same reason.
+### Slice 2 — Two-factor authentication and the error envelope — DONE
+
+| ID    | Task                                                           | Status | Evidence                                                                                                                                           |
+| ----- | -------------------------------------------------------------- | ------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| P2-05 | Mandatory 2FA (TOTP) for privileged roles, optional otherwise  | DONE   | `identity/two-factor/*` — enrolment, confirmation, login completion, recovery codes, disable; `two_factor_challenges` purpose binding; suite tests |
+| P2-12 | Global exception filter emitting the documented `ApiErrorBody` | DONE   | `common/all-exceptions.filter.ts`, registered as `APP_FILTER`; live responses now carry `correlationId` (closes review finding L1)                 |
+
+Verified against a real authenticator algorithm, not a mock: RFC 6238 vectors in `totp.test.ts`; the Prisma repositories for both new tables are untested against a live database (B-2), as with slice 1.
 
 ### Remaining Phase 2 work
 
-| ID    | Task                                                                 | Depends on | Notes                                                                                        |
-| ----- | -------------------------------------------------------------------- | ---------- | -------------------------------------------------------------------------------------------- |
-| P2-03 | Password reset with hashed single-use tokens                         | P2-02      | Table exists; endpoints, rate limit and no-enumeration behaviour pending                     |
-| P2-05 | Mandatory 2FA (TOTP) for privileged roles, optional otherwise        | P2-02      | Sign-in already fails closed with `TWO_FACTOR_ENROLLMENT_REQUIRED`; enrolment/verify pending |
-| P2-06 | Audit service and append-only `audit_events`                         | P2-02      | Login success/failure hooks are the first emitters                                           |
-| P2-07 | Settings store and typed settings API                                | P2-01      | Uses the Phase 1 `settings` table                                                            |
-| P2-08 | Notification foundation: adapters, OTP service, outbox, relay, queue | —          | Also replaces the process-local sign-in throttle with Redis-backed limiting                  |
-| P2-09 | Worker queue processors with retries and dead letters                | P2-08      | BullMQ; no duplicate deliveries                                                              |
-| P2-10 | Admin shell, navigation, shared UI components                        | P2-02      | Consumes the permission keys from `@bd/contracts`                                            |
-| P2-11 | Locale infrastructure (en/bn, `Intl`, per-locale slugs, +880 input)  | —          | Bangla digits/dates/currency formatting                                                      |
+| ID    | Task                                                                 | Depends on | Notes                                                                           |
+| ----- | -------------------------------------------------------------------- | ---------- | ------------------------------------------------------------------------------- |
+| P2-03 | Password reset with hashed single-use tokens                         | P2-02      | Table exists; endpoints, rate limit and no-enumeration behaviour pending        |
+| P2-06 | Audit service and append-only `audit_events`                         | P2-02      | Login success/failure and 2FA changes are the first emitters                    |
+| P2-07 | Settings store and typed settings API                                | P2-01      | Uses the Phase 1 `settings` table                                               |
+| P2-08 | Notification foundation: adapters, OTP service, outbox, relay, queue | —          | Also replaces the process-local sign-in throttle with Redis-backed limiting     |
+| P2-09 | Worker queue processors with retries and dead letters                | P2-08      | BullMQ; no duplicate deliveries                                                 |
+| P2-10 | Admin shell, navigation, shared UI components                        | P2-02      | Must implement the challenge → code → session flow and the 2FA enrolment screen |
+| P2-11 | Locale infrastructure (en/bn, `Intl`, per-locale slugs, +880 input)  | —          | Bangla digits/dates/currency formatting                                         |
 
 ## Cross-phase backlog
 
