@@ -19,7 +19,7 @@ Status: `DONE` · `IN PROGRESS` · `TODO` · `BLOCKED`
 | P1-11 | Governance files and supervisor contract                                                        | DONE                       | `AGENTS.md`, `PROGRESS.md`, `OWNER_ACTIONS.md`, `BLOCKERS.md`                                    |
 | P1-12 | Provider-onboarding and legal-review packs                                                      | DONE                       | `OWNER_ACTIONS.md`                                                                               |
 
-## Phase 2 — Authentication, admin access, core infrastructure — IN PROGRESS
+## Phase 2 — Authentication, admin access, core infrastructure — DONE (gate passed 2026-12-04)
 
 ### Slice 1 — Identity schema, staff sign-in, sessions, permission guards — DONE
 
@@ -41,15 +41,34 @@ Verified against a real authenticator algorithm, not a mock: RFC 6238 vectors in
 
 ### Remaining Phase 2 work
 
-| ID    | Task                                                                 | Depends on | Notes                                                                                                                          |
-| ----- | -------------------------------------------------------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| P2-03 | Password reset with hashed single-use tokens                         | P2-02      | DONE (unit-level): `identity/password-reset/*`, both endpoints, Redis throttle, sessions revoked; DB flow unrun (B-2)          |
-| P2-06 | Audit service and append-only `audit_events`                         | P2-02      | DONE (unit-level): trigger-enforced append-only, redaction, `GET /audit-events`, emitters in auth/2FA                          |
-| P2-07 | Settings store and typed settings API                                | P2-01      | DONE (unit-level): typed registry + `GET                                                                                       | PATCH /settings`, audited |
-| P2-08 | Notification foundation: adapters, OTP service, outbox, relay, queue | —          | DONE (unit-level): outbox, relay, OTP, log sender, and the Redis-backed sliding window for sign-in, reset and OTP (H1 closed)  |
-| P2-09 | Worker queue processors with retries and dead letters                | P2-08      | DONE (unit-level): BullMQ processor, ledger retries, `DEAD` after 8 attempts, stale-lock recovery                              |
-| P2-10 | Admin shell, navigation, shared UI components                        | P2-02      | DONE (unit-level): login → challenge → code, enrolment screen, settings and audit pages, permission-filtered nav               |
-| P2-11 | Locale infrastructure (en/bn, `Intl`, per-locale slugs, +880 input)  | —          | PARTIAL: formatting, Bangla digits and +880 normalisation in `@bd/contracts`; per-locale storefront slugs wait for the catalog |
+| ID    | Task                                                                 | Depends on | Notes                                                                                                                                            |
+| ----- | -------------------------------------------------------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| P2-03 | Password reset with hashed single-use tokens                         | P2-02      | DONE (unit-level): `identity/password-reset/*`, both endpoints, Redis throttle, sessions revoked; DB flow unrun (B-2)                            |
+| P2-06 | Audit service and append-only `audit_events`                         | P2-02      | DONE (unit-level): trigger-enforced append-only, redaction, `GET /audit-events`, emitters in auth/2FA                                            |
+| P2-07 | Settings store and typed settings API                                | P2-01      | DONE (unit-level): typed registry + `GET                                                                                                         | PATCH /settings`, audited |
+| P2-08 | Notification foundation: adapters, OTP service, outbox, relay, queue | —          | DONE (unit-level): outbox, relay, OTP, log sender, and the Redis-backed sliding window for sign-in, reset and OTP (H1 closed)                    |
+| P2-09 | Worker queue processors with retries and dead letters                | P2-08      | DONE (unit-level): BullMQ processor, ledger retries, `DEAD` after 8 attempts, stale-lock recovery                                                |
+| P2-10 | Admin shell, navigation, shared UI components                        | P2-02      | DONE (unit-level): login → challenge → code, enrolment screen, settings and audit pages, permission-filtered nav                                 |
+| P2-11 | Locale infrastructure (en/bn, `Intl`, per-locale slugs, +880 input)  | DONE       | `@bd/contracts` formatting + per-locale slugs on `categories`/`brands`/`products` (`0007_catalog`, ADR-020); storefront routes under `/[locale]` |
+
+## Phase 3 — Catalog and storefront — IN PROGRESS
+
+Gate evidence so far: `prisma validate` passes, `0007_catalog` matches
+`prisma migrate diff --from-empty --to-schema` (16 tables, 22 foreign keys plus the
+handwritten invariants), 29 catalog domain/mapper tests pass, and both Next apps build.
+
+| ID    | Task                                                                                  | Status | Evidence                                                                                       |
+| ----- | ------------------------------------------------------------------------------------- | ------ | ---------------------------------------------------------------------------------------------- |
+| P3-01 | Catalog schema and `0007_catalog` migration                                           | DONE   | `prisma/schema.prisma`, `migrations/0007_catalog`; diff-verified, not applied locally (B-2)    |
+| P3-02 | Per-locale translation storage, slug generation and `bn` → `en` fallback              | DONE   | `catalog.domain.ts` (`slugify`, `uniqueSlug`), `resolveTranslation`; 21 domain tests           |
+| P3-03 | Admin catalog API: categories, brands, products, options, variants, media, publishing | DONE   | `catalog.admin.service.ts`, `catalog-admin.controller.ts`; audited, permission-gated           |
+| P3-04 | Public catalog API: tree, listing with filters/pagination, detail by locale slug      | DONE   | `catalog.query.service.ts`, `catalog.controller.ts`; `@Public()`, drafts excluded in SQL       |
+| P3-05 | Shared catalog contracts and Zod input validation                                     | DONE   | `packages/contracts/src/catalog.ts`, `packages/validation/src/index.ts`                        |
+| P3-06 | Storefront: home, category, product detail, search, bilingual routing and states      | DONE   | `apps/storefront/app/(site)/[locale]/**`; builds; live rendering not verified (no API/DB here) |
+| P3-07 | Admin catalog list with review/publish actions                                        | DONE   | `apps/admin/app/(admin)/catalog/page.tsx`, nav entry; builds; not exercised against a database |
+| P3-08 | Admin product editor (create/edit form for translations, options, variants, media)    | TODO   | API is ready; the panel still needs the form                                                   |
+| P3-09 | Seed demo catalog (clearly labelled) for local storefront review                      | TODO   | Needs a guarded script so demo data can never reach production                                 |
+| P3-10 | OpenAPI for the remaining Phase 2 endpoints (settings, audit, reset)                  | TODO   | Catalog paths are documented; the Phase 2 slice-3 routes are still missing                     |
 
 ## Cross-phase backlog
 

@@ -138,9 +138,12 @@ RETURNING on_hand, reserved;
 
 Zero rows affected means the quantity is unavailable. Multi-variant carts update in ascending `variant_id` order to avoid deadlocks. Movements cannot be updated or deleted by the application role.
 
-## Translation strategy decision (deferred to Phase 3 ADR)
+## Translation strategy (ADR-020)
 
-Two viable designs: dedicated `*_translations` tables (strong typing, more joins) or locale-keyed `jsonb` columns validated by Zod (fewer tables, weaker constraints). The choice is recorded in `DECISIONS.md` when the catalog schema is written; the requirement — per-locale slugs, Bangla fallback, completeness reporting and bilingual search — is fixed either way.
+Per-locale `*_translations` tables, not locale-keyed `jsonb`. `(locale, slug)` and
+`(parent_id, locale)` are unique indexes, each language has its own trigram index for
+search, and a missing translation is a missing row that `resolveTranslation` falls back
+from (`bn` → `en`). Bangla slugs stay in Bangla script.
 
 ## Retention notes
 
@@ -165,3 +168,24 @@ Two viable designs: dedicated `*_translations` tables (strong typing, more joins
 `audit_events` rejects `UPDATE` and `DELETE` with a trigger (`audit_events_append_only`),
 so history cannot be rewritten by the application. `outbox_events` is claimed with
 `FOR UPDATE SKIP LOCKED`, which lets several workers run without double delivery.
+
+## Phase 3 additions — catalog
+
+| Table                                       | Purpose                                   | Key columns                                                                                                             |
+| ------------------------------------------- | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `categories`                                | Category tree and publishing state        | `parent_id` (self, `RESTRICT`), `sort_order`, `status`, `published_at`, `deleted_at`                                    |
+| `category_translations`                     | Category text per language                | `category_id`, `locale`, `name`, `slug`, `description`, SEO fields; unique `(category_id, locale)` and `(locale, slug)` |
+| `brands` / `brand_translations`             | Brand record and its names                | `status`, `logo_key`, `website_url`; `(brand_id, locale)`, `(locale, slug)`                                             |
+| `products`                                  | Product record, code and publishing state | `code` (citext, unique), `brand_id`, `status`, `published_at`, `created_by_id`, `updated_by_id`, `deleted_at`           |
+| `product_translations`                      | Product text and SEO per language         | `name`, `slug`, `short_description`, `description`, `meta_title`, `meta_description`; unique `(locale, slug)`           |
+| `product_categories`                        | Many-to-many placement, one primary       | `is_primary`; partial unique index `product_categories_one_primary`                                                     |
+| `product_options` / `product_option_values` | Selectable options such as size or colour | `code` unique per product/option; translations in `product_option_translations` and `product_option_value_translations` |
+| `product_variants`                          | Purchasable unit                          | `sku` (citext, unique), `price_poisha`, `compare_at_price_poisha`, `weight_grams`, `status`, `position`                 |
+| `variant_option_values`                     | Which option values identify a variant    | `(variant_id, option_value_id)`                                                                                         |
+| `product_media`                             | Object key and intrinsic metadata         | `storage_key` (unique), `mime_type`, `width`, `height`, `alt_en`/`alt_bn`, `position`                                   |
+| `product_media_variant_links`               | Media shown for a specific variant        | `(media_id, variant_id)`                                                                                                |
+| `product_revisions`                         | Snapshot written on every publish         | `revision_number` unique per product, `snapshot` (jsonb), `published_by_id`                                             |
+
+Database invariants beyond the Prisma schema: non-negative prices, a compare-at price
+never below the price, a positive weight, a category that is not its own parent, exactly
+one primary category per product, and one trigram index per translated name.

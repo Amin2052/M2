@@ -325,3 +325,25 @@ D-4, D-5, D-7, D-8, D-13, D-14, D-15, D-17, D-18, D-19 require real-world facts 
 **Consequences.** Password reset, OTP and every notification are T1 until the owner supplies SMTP/API credentials. No phase may be described as production-ready while a required provider is unconfigured. `reviews/phase-2/gate-review.md` records the same decision.
 
 **Reversal cost.** None: adding a real sender is a new class behind the existing port.
+
+## ADR-020 — Catalog text lives in translation tables; publishing is a state machine with snapshots
+
+**Date:** 2026-12-04 · **Status:** ACCEPTED · **Owner review:** no
+
+**Context.** Phase 3 needs bilingual catalog text, per-locale URLs, a review step before content goes live, and a price that cannot be corrupted by floating point. Two storage designs were open (workplan §5): per-locale `*_translations` tables or locale-keyed JSONB validated by Zod.
+
+**Choice.**
+
+1. **Translation tables.** `category_translations`, `brand_translations`, `product_translations`, plus option and option-value translations. `(locale, slug)` is a real unique index, `(parent_id, locale)` is unique, and search can use a per-language trigram index. A missing row is a missing translation the service can fall back from with `resolveTranslation` (`bn` → `en`), not a nullable JSON key nobody validates.
+2. **Bangla slugs stay in Bangla.** `slugify` keeps `\p{L}\p{M}\p{N}`; transliterating would produce a URL that is neither language, and UTF-8 paths work in every browser. Bangla vowel signs are combining marks, so `\p{M}` is required or `পুরুষ` becomes `প-র-ষ`.
+3. **Publishing is explicit.** `DRAFT → IN_REVIEW → PUBLISHED`, with `PUBLISHED → DRAFT|ARCHIVED` and `ARCHIVED → DRAFT`. `catalog.publish` is a separate permission from `catalog.edit`. A product may only be published when it has an English translation, at least one active variant, a positive integer price, and a compare-at price above the price; the API returns every blocker at once.
+4. **Revision snapshot on publish.** Each publish writes `product_revisions` with the full product, translations, variants, options and categories, plus the publishing employee. That is the record of what was approved.
+5. **Prices are integer poisha** on `product_variants` (ADR-017), with database `CHECK` constraints; `compare_at_price_poisha` is never lower than the price.
+6. **Media rows hold keys, not URLs.** `MEDIA_PUBLIC_BASE_URL` is configuration; without it `url` is `null` instead of an invented host. SVG is not an accepted mime type.
+7. **Soft delete.** Categories, brands and products set `deleted_at` and `ARCHIVED`; deleting a category that still has children or products is refused. This keeps order history readable in later phases.
+
+**What is deferred.** Editing a published product keeps it published and does not require re-review; the next publish records a new revision. Stock-aware variant reconciliation replaces the current "replace options and variants together" rule in Phase 4, when inventory rows reference variants. Price sorting is not offered on the product list; the API filters by price range and sorts by publish time.
+
+**Consequences.** Search uses `ILIKE` + trigram indexes on the translated name today; `SearchService` can swap in Meilisearch/Typesense later without changing the routes. Per-locale slugs close P2-11.
+
+**Reversal cost.** Medium for the storage decision (a data migration), low for the rest.

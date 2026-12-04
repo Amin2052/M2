@@ -290,6 +290,223 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiErrorBody"
 
+  /api/v1/catalog/categories:
+    get:
+      summary: Published category tree
+      description: Anonymous. Only PUBLISHED, non-deleted categories are returned, with English fallback for Bangla.
+      parameters:
+        - $ref: "#/components/parameters/Locale"
+      responses:
+        "200":
+          description: Category tree for the requested language.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/CategoryNode"
+  /api/v1/catalog/categories/{slug}:
+    get:
+      summary: One published category with its breadcrumb
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+        - $ref: "#/components/parameters/Locale"
+      responses:
+        "200":
+          description: Category and the path from the root.
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/catalog/brands:
+    get:
+      summary: Published brands
+      parameters:
+        - $ref: "#/components/parameters/Locale"
+      responses:
+        "200":
+          description: Brand list.
+  /api/v1/catalog/products:
+    get:
+      summary: Published products
+      description: Cursor paginated. Prices are integer poisha.
+      parameters:
+        - $ref: "#/components/parameters/Locale"
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 60, default: 24 }
+        - name: cursor
+          in: query
+          schema: { type: string }
+        - name: category
+          in: query
+          description: Category slug in the requested language.
+          schema: { type: string }
+        - name: brand
+          in: query
+          schema: { type: string }
+        - name: q
+          in: query
+          description: Case-insensitive match on the product name.
+          schema: { type: string }
+        - name: minPricePoisha
+          in: query
+          schema: { type: integer, minimum: 0 }
+        - name: maxPricePoisha
+          in: query
+          schema: { type: integer, minimum: 0 }
+      responses:
+        "200":
+          description: Product summaries and the next cursor.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, nextCursor]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ProductSummary"
+                  nextCursor:
+                    type: string
+                    nullable: true
+  /api/v1/catalog/products/{slug}:
+    get:
+      summary: One published product
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: "#/components/parameters/Locale"
+      responses:
+        "200":
+          description: Product detail with variants, options and media.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProductDetail"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/catalog/categories:
+    get:
+      summary: Every category, any status
+      security: [{ staffSessionCookie: [] }]
+      description: Requires catalog.view.
+      responses:
+        "200": { description: Category list }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    post:
+      summary: Create a category
+      security: [{ staffSessionCookie: [] }]
+      description: Requires catalog.create. Slugs are generated per locale when omitted.
+      responses:
+        "201": { description: Created }
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/admin/catalog/categories/{id}:
+    patch:
+      summary: Update a category
+      security: [{ staffSessionCookie: [] }]
+      description: Requires catalog.edit. Moving a category inside its own subtree is refused.
+      responses:
+        "200": { description: Updated }
+        "409":
+          $ref: "#/components/responses/Conflict"
+    delete:
+      summary: Soft-delete a category
+      security: [{ staffSessionCookie: [] }]
+      description: Requires catalog.delete. Refused while the category has children or products.
+      responses:
+        "200": { description: Deleted }
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/admin/catalog/categories/{id}/status:
+    post:
+      summary: Move a category through the publishing states
+      security: [{ staffSessionCookie: [] }]
+      description: Requires catalog.publish. Transitions are DRAFT→IN_REVIEW→PUBLISHED, PUBLISHED→DRAFT|ARCHIVED, ARCHIVED→DRAFT.
+      responses:
+        "200": { description: New status }
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/admin/catalog/products:
+    get:
+      summary: Every product, any status
+      security: [{ staffSessionCookie: [] }]
+      description: Requires catalog.view.
+      parameters:
+        - $ref: "#/components/parameters/Locale"
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [DRAFT, IN_REVIEW, PUBLISHED, ARCHIVED]
+      responses:
+        "200": { description: Product rows with variant counts }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    post:
+      summary: Create a product with options, variants and translations
+      security: [{ staffSessionCookie: [] }]
+      description: Requires catalog.create. Prices are integer poisha.
+      responses:
+        "201": { description: Created }
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/admin/catalog/products/{id}:
+    get:
+      summary: Product as editable input
+      security: [{ staffSessionCookie: [] }]
+      responses:
+        "200": { description: Product }
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      summary: Update a product
+      security: [{ staffSessionCookie: [] }]
+      description: Requires catalog.edit. Options and variants are replaced together.
+      responses:
+        "200": { description: Updated }
+        "409":
+          $ref: "#/components/responses/Conflict"
+    delete:
+      summary: Soft-delete a product
+      security: [{ staffSessionCookie: [] }]
+      description: Requires catalog.delete.
+      responses:
+        "200": { description: Deleted }
+  /api/v1/admin/catalog/products/{id}/status:
+    post:
+      summary: Submit, publish, unpublish or archive a product
+      security: [{ staffSessionCookie: [] }]
+      description: Requires catalog.publish. Publishing is refused with CATALOG_NOT_PUBLISHABLE and a reason list when the product has no active variant or no English name.
+      responses:
+        "200": { description: New status }
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/admin/catalog/products/{id}/media:
+    post:
+      summary: Attach an uploaded object to a product
+      security: [{ staffSessionCookie: [] }]
+      description: Requires catalog.edit. Only JPEG, PNG, WebP and AVIF are accepted.
+      responses:
+        "201": { description: Created }
+  /api/v1/admin/catalog/products/{id}/media/{mediaId}:
+    delete:
+      summary: Remove a media row
+      security: [{ staffSessionCookie: [] }]
+      responses:
+        "200": { description: Removed }
+
 components:
   securitySchemes:
     staffSessionCookie:
@@ -469,3 +686,143 @@ components:
             type: array
             items:
               type: string
+    CatalogStatus:
+      type: string
+      enum: [DRAFT, IN_REVIEW, PUBLISHED, ARCHIVED]
+    Locale:
+      type: string
+      enum: [en, bn]
+    MediaAsset:
+      type: object
+      required: [id, storageKey, mimeType, width, height, alt, position]
+      properties:
+        id: { type: string, format: uuid }
+        storageKey: { type: string }
+        url:
+          type: string
+          nullable: true
+          description: Absolute URL when a public media base is configured, otherwise null.
+        mimeType: { type: string }
+        width: { type: integer }
+        height: { type: integer }
+        alt: { type: string }
+        position: { type: integer }
+    CategoryNode:
+      type: object
+      required: [id, slug, name, description, sortOrder, children]
+      properties:
+        id: { type: string, format: uuid }
+        slug: { type: string }
+        name: { type: string }
+        description: { type: string }
+        metaTitle: { type: string, nullable: true }
+        metaDescription: { type: string, nullable: true }
+        sortOrder: { type: integer }
+        children:
+          type: array
+          items:
+            $ref: "#/components/schemas/CategoryNode"
+    ProductSummary:
+      type: object
+      required: [id, code, slug, name, shortDescription, status, priceFromPoisha]
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string }
+        slug: { type: string }
+        name: { type: string }
+        shortDescription: { type: string }
+        status:
+          $ref: "#/components/schemas/CatalogStatus"
+        priceFromPoisha:
+          type: integer
+          nullable: true
+          description: Lowest active variant price in poisha.
+        compareAtPricePoisha: { type: integer, nullable: true }
+        brand:
+          type: object
+          nullable: true
+          properties:
+            id: { type: string }
+            name: { type: string }
+            slug: { type: string }
+            logoUrl: { type: string, nullable: true }
+            websiteUrl: { type: string, nullable: true }
+        primaryCategory:
+          type: object
+          nullable: true
+          properties:
+            slug: { type: string }
+            name: { type: string }
+        image:
+          allOf:
+            - $ref: "#/components/schemas/MediaAsset"
+          nullable: true
+    ProductDetail:
+      allOf:
+        - $ref: "#/components/schemas/ProductSummary"
+        - type: object
+          required: [variants, options, media, updatedAt]
+          properties:
+            description: { type: string }
+            metaTitle: { type: string, nullable: true }
+            metaDescription: { type: string, nullable: true }
+            variants:
+              type: array
+              items:
+                type: object
+                properties:
+                  id: { type: string }
+                  sku: { type: string }
+                  pricePoisha: { type: integer }
+                  compareAtPricePoisha: { type: integer, nullable: true }
+                  weightGrams: { type: integer, nullable: true }
+                  status: { type: string, enum: [ACTIVE, INACTIVE] }
+                  optionValueIds:
+                    type: array
+                    items: { type: string }
+            options:
+              type: array
+              items:
+                type: object
+                properties:
+                  id: { type: string }
+                  code: { type: string }
+                  name: { type: string }
+                  values:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string }
+                        code: { type: string }
+                        name: { type: string }
+            media:
+              type: array
+              items:
+                $ref: "#/components/schemas/MediaAsset"
+            updatedAt: { type: string, format: date-time }
+    parameters:
+      Locale:
+        name: locale
+        in: query
+        schema:
+          $ref: "#/components/schemas/Locale"
+    responses:
+      Unauthorized:
+        description: No valid staff session.
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApiErrorBody"
+      NotFound:
+        description: The record does not exist or is not published.
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApiErrorBody"
+      Conflict:
+        description: The request conflicts with the current state.
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApiErrorBody"

@@ -1,7 +1,7 @@
 # PROGRESS
 
 **Updated:** 2026-12-04
-**Current phase:** Phase 2 — authentication, admin access, core infrastructure (slice 3 verified at unit level; H1 closed; phase gate pending)
+**Current phase:** Phase 3 — catalog and storefront (schema, API, storefront and admin list done; product editor and demo seed open)
 **Branch:** `freebuff/ad6722a2a2d49ef56b979b97`
 
 ## Phase 1 — DONE
@@ -63,17 +63,54 @@ PostgreSQL, and therefore every flow that touches the database end to end —
 there is no PostgreSQL, Docker or root access in this VM (B-2). CI applies the
 migrations, seeds, and asserts the identity and 2FA tables exist.
 
+## Phase 2 gate — PASSED 2026-12-04
+
+`reviews/phase-2/gate-review.md` records the real command output
+(`reviews/phase-2/verify-20261204T034142Z.log`): format, lint, typecheck, 157 tests,
+build, secret scan and scope check all pass, and the migration DDL agrees with
+`0001`–`0006`. H1 is closed; H2 is closed as an owner-configured mail provider
+(ADR-019) and carried as a launch blocker; H3–H7 stay on the Phase 10 backlog.
+Verification ceiling is T1 — no PostgreSQL or Redis exists in this VM (B-2).
+
+## Phase 3, slice 1 — DONE (P3-01 … P3-07)
+
+- **Schema.** `0007_catalog` adds 16 tables: categories/translations, brands/translations,
+  products/translations, product↔category links, options and option values with their
+  translations, variants, variant↔option-value links, media, media↔variant links and
+  publish revisions. Handwritten constraints: non-negative prices, compare-at ≥ price,
+  positive weight, no self-parenting category, exactly one primary category per product
+  (partial unique index) and a trigram index per translated name.
+- **Domain rules** (`catalog.domain.ts`, 21 tests): Unicode-aware `slugify` that keeps
+  Bangla letters and vowel signs, collision-free slugs, the publishing state machine,
+  publish blockers, option-key validation and the category tree with orphan promotion.
+- **Admin API** (`/admin/catalog/**`): category/brand/product CRUD, option and variant
+  replacement, media attach/remove, status transitions, cycle and in-use refusals, and an
+  audit record for every mutation. Publishing writes a `product_revisions` snapshot.
+- **Public API** (`/catalog/**`): published-only category tree, category with breadcrumb,
+  brands, cursor-paginated product list with category/brand/text/price filters, and product
+  detail by locale slug. Contracts and Zod schemas are shared with the apps.
+- **Storefront**: `/[locale]` routes (home, category, product, search) with English and
+  Bangla copy, real BDT formatting, breadcrumbs, empty and error states. `force-dynamic`
+  so a build-time outage is never cached as content.
+- **Admin**: `/catalog` list with review/publish/unpublish actions and category publishing.
+
+Checks actually run: `format:check` pass, `lint` pass (0 warnings), `typecheck` pass across
+all seven workspaces, `test` pass (168 API + 6 worker + 12 validation = 186 tests, 29 of
+them catalog domain/mapper), `build` pass (API, worker, storefront and admin), `prisma
+validate` pass, and the schema now diffs to 30 tables, 55 indexes and 11 enums (14 + 16
+tables from `0001`–`0007`). `secret-scan` and `scope-check` pass.
+
+Not verified: no database, Redis or object storage in this VM, so no catalog query has
+run against real PostgreSQL and both apps were only built, not exercised against a live
+API (B-2).
+
 ## Exact next action
 
-Run the **Phase 2 gate review** (`reviews/phase-2/gate-review.md`), then start
-Phase 3 (catalog). Before the gate closes, decide H2 (a real mail transport is
-still owner-supplied) and record the P2-11 storefront-slug dependency.
-
-1. Re-read `reviews/phase-2/slice-3-review.md`; H1 is closed, H2–H7 are open and
-   documented.
-2. Confirm CI (which applies migrations to a real PostgreSQL 17) is green; the
-   myself-run portion stops at T1 because this VM has no database (B-2).
-3. Then Phase 3: categories, brands, products, variants, media, per-locale slugs.
+1. P3-08: admin product editor (translations, options, variants, media) against the
+   existing `/admin/catalog/products` API.
+2. P3-09: guarded demo-catalog seed so the storefront can be reviewed locally.
+3. Then the Phase 3 gate: run `scripts/verify-phase.sh 3`, write
+   `reviews/phase-3/gate-review.md`, and only then start Phase 4 (inventory).
 
 ## Context for the next session
 

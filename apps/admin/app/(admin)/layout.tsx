@@ -17,6 +17,7 @@ interface NavItem {
 /** Navigation is filtered by permission, and the API enforces it again. */
 const NAV_ITEMS: NavItem[] = [
   { href: "/dashboard", label: "Overview", permission: null },
+  { href: "/catalog", label: "Catalog", permission: "catalog.view" },
   { href: "/settings", label: "Settings", permission: "settings.view" },
   { href: "/audit", label: "Audit log", permission: "audit.view" },
 ];
