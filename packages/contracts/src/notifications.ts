@@ -33,7 +33,10 @@ export interface RenderedNotification {
 /** Length of one SMS segment in the GSM-7 alphabet, for cost estimates. */
 export const SMS_SEGMENT_LENGTH = 160;
 
-type Renderer = (channel: NotificationChannel, data: Record<string, string>) => RenderedNotification;
+type Renderer = (
+  channel: NotificationChannel,
+  data: Record<string, string>,
+) => RenderedNotification;
 
 /**
  * English only for now. Bangla customer-facing copy arrives with the content

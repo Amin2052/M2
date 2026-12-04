@@ -293,3 +293,21 @@ D-4, D-5, D-7, D-8, D-13, D-14, D-15, D-17, D-18, D-19 require real-world facts 
 **Rationale.** No floating point in money, one locale implementation for three apps, and no chance of the SMS and the screen disagreeing.
 
 **Reversal cost.** Low for formatting; a money-unit change would be a migration.
+
+---
+
+## ADR-018 — Rate limiting is one Redis sliding window, with a local fallback
+
+**Date:** 2026-12-04 · **Status:** ACCEPTED · **Owner review:** no
+
+**Context.** Review finding H1: the sign-in throttle was a per-process `Map`, so N API instances multiplied every effective limit by N. The same control is needed for password-reset requests and phone-OTP issuance.
+
+**Choice.** A single `RateLimiter` port (`common/rate-limit/`) with two implementations. `RedisRateLimiter` runs one Lua script per attempt: it reads `TIME` inside Redis (so every instance shares a clock), trims a sorted set to the window, counts it, and — only when every key is under its limit — appends one member per key and refreshes the TTL. One call, one round trip, atomic, no read-modify-write race. Keys are purpose-qualified (`login:id:…`, `login:ip:…`, `password-reset:…`, `otp:…`) under `REDIS_KEY_PREFIX` so buckets cannot collide. `InMemoryRateLimiter` is used for tests and when `REDIS_URL` is unset.
+
+**Failure policy.** If Redis errors, the call degrades to the process-local limiter and logs a warning instead of rejecting every sign-in. A Redis outage therefore weakens protection from per-cluster to per-process; it never removes it, and the database per-account lockout still applies. A production start without `REDIS_URL` warns for the same reason.
+
+**Rationale.** Redis was already in the stack for BullMQ; a sliding window in a script is more accurate than a fixed-window `INCR`/`EXPIRE` pair and needs no extra service. Failing open on infrastructure error keeps staff able to sign in during an outage, which is the failure mode an operator can actually recover from.
+
+**Consequences.** The API now depends on `ioredis` directly. Blocked attempts record nothing, so a flood cannot extend a victim's window. `REDIS_KEY_PREFIX` keeps preview and production buckets apart when they share a server.
+
+**Reversal cost.** Low: callers depend on the port, not on Redis.

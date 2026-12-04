@@ -4,8 +4,9 @@ import { requiresTwoFactor } from "@bd/contracts";
 
 import { AUDIT_ACTIONS } from "../../audit/audit.types.js";
 import { AuditService } from "../../audit/audit.service.js";
+import { InMemoryRateLimiter } from "../../common/rate-limit/in-memory-rate-limiter.js";
+import { RATE_LIMITER, type RateLimiter } from "../../common/rate-limit/rate-limit.types.js";
 import { invalidCredentials, tooManyAttempts } from "../auth.errors.js";
-import { LoginThrottle } from "./login-throttle.js";
 import {
   AUTH_POLICY,
   CLOCK,
@@ -37,7 +38,7 @@ export type LoginResult =
 
 @Injectable()
 export class AuthService {
-  private readonly throttle: LoginThrottle;
+  private readonly limiter: RateLimiter;
   /** Hashed once so an unknown identifier costs the same as a known one. */
   private readonly timingDecoy: Promise<string>;
 
@@ -49,8 +50,11 @@ export class AuthService {
     @Inject(AUTH_POLICY) private readonly policy: AuthPolicy,
     @Inject(CLOCK) private readonly clock: Clock,
     @Optional() private readonly audit?: AuditService,
+    @Optional() @Inject(RATE_LIMITER) rateLimiter?: RateLimiter,
   ) {
-    this.throttle = new LoginThrottle(policy.loginAttemptsPerMinute, clock);
+    // Tests and single-instance development keep the local window; the API
+    // module supplies the Redis-backed one so every instance shares the limit.
+    this.limiter = rateLimiter ?? new InMemoryRateLimiter(clock);
     this.timingDecoy = this.passwords.hash(randomBytes(16).toString("hex"));
   }
 
@@ -68,7 +72,12 @@ export class AuthService {
     const normalizedIdentifier = identifier.toLowerCase();
     const ipAddress = context.ipAddress;
 
-    if (!this.throttle.consume([`id:${normalizedIdentifier}`, `ip:${ipAddress ?? "unknown"}`])) {
+    const allowed = await this.limiter.consume({
+      keys: [`login:id:${normalizedIdentifier}`, `login:ip:${ipAddress ?? "unknown"}`],
+      limit: this.policy.loginAttemptsPerMinute,
+      windowMs: 60_000,
+    });
+    if (!allowed) {
       await this.recordAttempt(null, identifier, "RATE_LIMITED", context, now);
       throw tooManyAttempts();
     }

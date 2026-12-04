@@ -63,9 +63,7 @@ export class AuditService {
     });
   }
 
-  async list(
-    query: AuditQuery,
-  ): Promise<{ items: AuditEventRecord[]; nextCursor: string | null }> {
+  async list(query: AuditQuery): Promise<{ items: AuditEventRecord[]; nextCursor: string | null }> {
     const cursor = query.cursor ? decodeCursor(query.cursor) : null;
 
     const rows = await this.prisma.auditEvent.findMany({

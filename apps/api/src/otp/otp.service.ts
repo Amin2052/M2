@@ -1,10 +1,11 @@
-import { HttpException, HttpStatus, Inject, Injectable, Logger } from "@nestjs/common";
+import { HttpException, HttpStatus, Inject, Injectable, Logger, Optional } from "@nestjs/common";
 import { ENV } from "../config/env.provider.js";
 import type { AppEnv } from "../config/env.js";
 import { normalizeIpAddress } from "../common/request-context.js";
 import { AuditService } from "../audit/audit.service.js";
 import { AUDIT_ACTIONS } from "../audit/audit.types.js";
-import { LoginThrottle } from "../identity/auth/login-throttle.js";
+import { InMemoryRateLimiter } from "../common/rate-limit/in-memory-rate-limiter.js";
+import { RATE_LIMITER, type RateLimiter } from "../common/rate-limit/rate-limit.types.js";
 import { PasswordService } from "../identity/password/password.service.js";
 import { NotificationService } from "../notifications/notification.service.js";
 import { NOTIFICATION_TEMPLATES } from "../notifications/notifications.types.js";
@@ -48,7 +49,7 @@ function otpError(code: string, message: string, status = HttpStatus.BAD_REQUEST
 @Injectable()
 export class OtpService {
   private readonly logger = new Logger("OtpService");
-  private readonly throttle: LoginThrottle;
+  private readonly limiter: RateLimiter;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -56,12 +57,18 @@ export class OtpService {
     private readonly audit: AuditService,
     private readonly passwords: PasswordService,
     @Inject(ENV) private readonly env: AppEnv,
+    @Optional() @Inject(RATE_LIMITER) rateLimiter?: RateLimiter,
   ) {
-    this.throttle = new LoginThrottle(env.OTP_REQUESTS_PER_HOUR, SYSTEM_CLOCK, 60 * 60_000);
+    this.limiter = rateLimiter ?? new InMemoryRateLimiter(SYSTEM_CLOCK);
   }
 
   async issue(phone: string, purpose: OtpPurpose, context: OtpContext): Promise<IssuedOtp> {
-    if (!this.throttle.consume([`phone:${phone}`, `ip:${context.ipAddress ?? "unknown"}`])) {
+    const allowed = await this.limiter.consume({
+      keys: [`otp:phone:${phone}`, `otp:ip:${context.ipAddress ?? "unknown"}`],
+      limit: this.env.OTP_REQUESTS_PER_HOUR,
+      windowMs: 60 * 60_000,
+    });
+    if (!allowed) {
       throw otpError(
         "OTP_RATE_LIMITED",
         "Too many codes requested. Try again later.",

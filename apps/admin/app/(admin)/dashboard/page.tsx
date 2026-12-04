@@ -57,8 +57,8 @@ export default function DashboardPage() {
               </li>
             ) : null}
             <li className="text-muted">
-              Catalog, orders and inventory arrive in later phases and are not shown as
-              placeholders here.
+              Catalog, orders and inventory arrive in later phases and are not shown as placeholders
+              here.
             </li>
           </ul>
         </Card>

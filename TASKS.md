@@ -41,14 +41,14 @@ Verified against a real authenticator algorithm, not a mock: RFC 6238 vectors in
 
 ### Remaining Phase 2 work
 
-| ID    | Task                                                                 | Depends on | Notes                                                                           |
-| ----- | -------------------------------------------------------------------- | ---------- | ------------------------------------------------------------------------------- |
-| P2-03 | Password reset with hashed single-use tokens                         | P2-02      | DONE (written, unverified): `identity/password-reset/*`, both endpoints, throttle, sessions revoked |
-| P2-06 | Audit service and append-only `audit_events`                         | P2-02      | DONE (written, unverified): trigger-enforced append-only, redaction, `GET /audit-events`, emitters in auth/2FA |
-| P2-07 | Settings store and typed settings API                                | P2-01      | DONE (written, unverified): typed registry + `GET|PATCH /settings`, audited |
-| P2-08 | Notification foundation: adapters, OTP service, outbox, relay, queue | —          | PARTIAL: outbox, relay, OTP, log sender done; Redis-backed sign-in throttle still open (review H1) |
-| P2-09 | Worker queue processors with retries and dead letters                | P2-08      | DONE (written, unverified): BullMQ processor, ledger retries, `DEAD` after 8 attempts, stale-lock recovery |
-| P2-10 | Admin shell, navigation, shared UI components                        | P2-02      | DONE (written, unverified): login → challenge → code, enrolment screen, settings and audit pages, permission-filtered nav |
+| ID    | Task                                                                 | Depends on | Notes                                                                                                                          |
+| ----- | -------------------------------------------------------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| P2-03 | Password reset with hashed single-use tokens                         | P2-02      | DONE (unit-level): `identity/password-reset/*`, both endpoints, Redis throttle, sessions revoked; DB flow unrun (B-2)          |
+| P2-06 | Audit service and append-only `audit_events`                         | P2-02      | DONE (unit-level): trigger-enforced append-only, redaction, `GET /audit-events`, emitters in auth/2FA                          |
+| P2-07 | Settings store and typed settings API                                | P2-01      | DONE (unit-level): typed registry + `GET                                                                                       | PATCH /settings`, audited |
+| P2-08 | Notification foundation: adapters, OTP service, outbox, relay, queue | —          | DONE (unit-level): outbox, relay, OTP, log sender, and the Redis-backed sliding window for sign-in, reset and OTP (H1 closed)  |
+| P2-09 | Worker queue processors with retries and dead letters                | P2-08      | DONE (unit-level): BullMQ processor, ledger retries, `DEAD` after 8 attempts, stale-lock recovery                              |
+| P2-10 | Admin shell, navigation, shared UI components                        | P2-02      | DONE (unit-level): login → challenge → code, enrolment screen, settings and audit pages, permission-filtered nav               |
 | P2-11 | Locale infrastructure (en/bn, `Intl`, per-locale slugs, +880 input)  | —          | PARTIAL: formatting, Bangla digits and +880 normalisation in `@bd/contracts`; per-locale storefront slugs wait for the catalog |
 
 ## Cross-phase backlog

@@ -96,7 +96,8 @@ describe("otp helpers", () => {
   });
 
   it("masks a phone number for logs and audit rows", () => {
-    expect(maskPhone("+8801712345678")).toBe("+880******678");
+    // 14 characters: `+880`, seven hidden digits, the last three shown.
+    expect(maskPhone("+8801712345678")).toBe("+880*******678");
     expect(maskPhone("123")).toBe("***");
   });
 });

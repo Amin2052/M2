@@ -122,7 +122,10 @@ export function Alert({
   children: ReactNode;
 }) {
   return (
-    <div role={tone === "error" ? "alert" : "status"} className={`rounded-[var(--radius-control)] border px-3 py-2 text-sm ${ALERT_STYLES[tone]}`}>
+    <div
+      role={tone === "error" ? "alert" : "status"}
+      className={`rounded-[var(--radius-control)] border px-3 py-2 text-sm ${ALERT_STYLES[tone]}`}
+    >
       {title ? <p className="font-semibold">{title}</p> : null}
       <div className={title ? "mt-1" : undefined}>{children}</div>
     </div>
@@ -138,14 +141,22 @@ export function EmptyState({ title, description }: { title: string; description?
   );
 }
 
-export function Badge({ children, tone = "neutral" }: { children: ReactNode; tone?: "neutral" | "success" | "danger" }) {
+export function Badge({
+  children,
+  tone = "neutral",
+}: {
+  children: ReactNode;
+  tone?: "neutral" | "success" | "danger";
+}) {
   const tones = {
     neutral: "bg-surface-soft text-muted",
     success: "bg-emerald-50 text-emerald-700",
     danger: "bg-danger/10 text-danger",
   };
   return (
-    <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${tones[tone]}`}>
+    <span
+      className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${tones[tone]}`}
+    >
       {children}
     </span>
   );

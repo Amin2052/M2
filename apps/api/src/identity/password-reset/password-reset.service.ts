@@ -1,4 +1,4 @@
-import { HttpException, HttpStatus, Inject, Injectable, Logger } from "@nestjs/common";
+import { HttpException, HttpStatus, Inject, Injectable, Logger, Optional } from "@nestjs/common";
 
 import { AUDIT_ACTIONS } from "../../audit/audit.types.js";
 import { AuditService } from "../../audit/audit.service.js";
@@ -6,11 +6,17 @@ import { ENV } from "../../config/env.provider.js";
 import type { AppEnv } from "../../config/env.js";
 import { NotificationService } from "../../notifications/notification.service.js";
 import { NOTIFICATION_TEMPLATES } from "../../notifications/notifications.types.js";
-import { AUTH_POLICY, CLOCK, EmployeeRepository, PasswordResetTokenRepository } from "../identity.ports.js";
+import {
+  AUTH_POLICY,
+  CLOCK,
+  EmployeeRepository,
+  PasswordResetTokenRepository,
+} from "../identity.ports.js";
 import type { AuthPolicy, Clock } from "../identity.ports.js";
 import { PasswordService } from "../password/password.service.js";
 import { SessionService } from "../session/session.service.js";
-import { LoginThrottle } from "../auth/login-throttle.js";
+import { InMemoryRateLimiter } from "../../common/rate-limit/in-memory-rate-limiter.js";
+import { RATE_LIMITER, type RateLimiter } from "../../common/rate-limit/rate-limit.types.js";
 import { createOpaqueToken, hashOpaqueToken } from "../tokens/token.service.js";
 
 export interface ResetContext {
@@ -39,7 +45,7 @@ export function resetTokenInvalid(): HttpException {
 @Injectable()
 export class PasswordResetService {
   private readonly logger = new Logger("PasswordResetService");
-  private readonly throttle: LoginThrottle;
+  private readonly limiter: RateLimiter;
 
   constructor(
     private readonly employees: EmployeeRepository,
@@ -51,14 +57,23 @@ export class PasswordResetService {
     @Inject(AUTH_POLICY) private readonly policy: AuthPolicy,
     @Inject(CLOCK) private readonly clock: Clock,
     @Inject(ENV) private readonly env: AppEnv,
+    @Optional() @Inject(RATE_LIMITER) rateLimiter?: RateLimiter,
   ) {
-    this.throttle = new LoginThrottle(policy.loginAttemptsPerMinute, clock, 60_000);
+    this.limiter = rateLimiter ?? new InMemoryRateLimiter(clock);
   }
 
   /** Always resolves: the caller cannot learn whether the account exists. */
   async request(identifier: string, context: ResetContext): Promise<void> {
     const now = this.clock.now();
-    if (!this.throttle.consume([`reset:${identifier.toLowerCase()}`, `reset-ip:${context.ipAddress ?? "unknown"}`])) {
+    const allowed = await this.limiter.consume({
+      keys: [
+        `password-reset:id:${identifier.toLowerCase()}`,
+        `password-reset:ip:${context.ipAddress ?? "unknown"}`,
+      ],
+      limit: this.policy.loginAttemptsPerMinute,
+      windowMs: 60_000,
+    });
+    if (!allowed) {
       this.logger.warn("Password reset request throttled");
       return;
     }

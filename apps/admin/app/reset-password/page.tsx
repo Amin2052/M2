@@ -164,10 +164,7 @@ export default function ResetPasswordPage() {
             </form>
           )}
 
-          <Link
-            href="/login"
-            className="mt-4 block text-center text-sm text-muted hover:text-ink"
-          >
+          <Link href="/login" className="mt-4 block text-center text-sm text-muted hover:text-ink">
             Back to sign in
           </Link>
         </Card>

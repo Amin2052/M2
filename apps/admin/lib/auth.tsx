@@ -23,9 +23,12 @@ export const PENDING_CHALLENGE_KEY = "bd.pendingChallenge";
 
 type Status = "loading" | "authenticated" | "anonymous";
 
+/** The session id never leaves the API process; `/auth/me` omits it. */
+type StaffSession = Omit<StaffActor, "sessionId">;
+
 interface AuthState {
   status: Status;
-  staff: StaffActor | null;
+  staff: StaffSession | null;
   can: (permission: string) => boolean;
   refresh: () => Promise<void>;
   login: (identifier: string, password: string) => Promise<StaffLoginOutcome>;
@@ -41,7 +44,7 @@ const AuthContext = createContext<AuthState | null>(null);
  */
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<Status>("loading");
-  const [staff, setStaff] = useState<StaffActor | null>(null);
+  const [staff, setStaff] = useState<StaffSession | null>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -58,16 +61,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     void refresh();
   }, [refresh]);
 
-  const login = useCallback(async (identifier: string, password: string) => {
-    const outcome = await apiRequest<StaffLoginOutcome>("/auth/login", {
-      method: "POST",
-      body: { identifier, password },
-    });
-    if (outcome.status === "AUTHENTICATED") {
-      await refresh();
-    }
-    return outcome;
-  }, [refresh]);
+  const login = useCallback(
+    async (identifier: string, password: string) => {
+      const outcome = await apiRequest<StaffLoginOutcome>("/auth/login", {
+        method: "POST",
+        body: { identifier, password },
+      });
+      // `StaffLoginResponse` carries no discriminator, so the challenge shape is
+      // detected by the field it adds rather than by a missing status.
+      if (!("status" in outcome)) {
+        await refresh();
+      }
+      return outcome;
+    },
+    [refresh],
+  );
 
   const completeTwoFactor = useCallback(
     async (challengeToken: string, code: string) => {

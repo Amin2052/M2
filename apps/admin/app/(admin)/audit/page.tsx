@@ -71,7 +71,12 @@ export default function AuditPage() {
   }
 
   if (!can("audit.view")) {
-    return <EmptyState title="You do not have access to the audit log" description="Ask a Super Admin." />;
+    return (
+      <EmptyState
+        title="You do not have access to the audit log"
+        description="Ask a Super Admin."
+      />
+    );
   }
 
   return (
@@ -108,17 +113,30 @@ export default function AuditPage() {
           <Spinner className="size-4" /> Loading…
         </div>
       ) : entries.length === 0 ? (
-        <EmptyState title="No entries yet" description="Sign-ins and settings changes appear here." />
+        <EmptyState
+          title="No entries yet"
+          description="Sign-ins and settings changes appear here."
+        />
       ) : (
         <div className="overflow-x-auto rounded-[var(--radius-card)] border border-line bg-surface">
           <table className="w-full min-w-3xl text-left text-sm">
             <thead className="bg-surface-soft text-xs uppercase tracking-wide text-muted">
               <tr>
-                <th scope="col" className="px-3 py-2 font-medium">When</th>
-                <th scope="col" className="px-3 py-2 font-medium">Action</th>
-                <th scope="col" className="px-3 py-2 font-medium">Actor</th>
-                <th scope="col" className="px-3 py-2 font-medium">Summary</th>
-                <th scope="col" className="px-3 py-2 font-medium">IP</th>
+                <th scope="col" className="px-3 py-2 font-medium">
+                  When
+                </th>
+                <th scope="col" className="px-3 py-2 font-medium">
+                  Action
+                </th>
+                <th scope="col" className="px-3 py-2 font-medium">
+                  Actor
+                </th>
+                <th scope="col" className="px-3 py-2 font-medium">
+                  Summary
+                </th>
+                <th scope="col" className="px-3 py-2 font-medium">
+                  IP
+                </th>
               </tr>
             </thead>
             <tbody>

@@ -83,7 +83,9 @@ export default function SettingsPage() {
   }
 
   if (!can("settings.view")) {
-    return <EmptyState title="You do not have access to settings" description="Ask a Super Admin." />;
+    return (
+      <EmptyState title="You do not have access to settings" description="Ask a Super Admin." />
+    );
   }
 
   if (loading) {

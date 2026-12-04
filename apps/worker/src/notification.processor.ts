@@ -31,7 +31,9 @@ export interface NotificationProcessorOptions {
  * rescheduled by `markFailed` and picked up again by the relay, so retry state
  * exists in exactly one place (the ledger) and survives a queue flush.
  */
-export function createNotificationWorker(options: NotificationProcessorOptions): Worker<NotificationJob> {
+export function createNotificationWorker(
+  options: NotificationProcessorOptions,
+): Worker<NotificationJob> {
   const worker = new Worker<NotificationJob>(
     NOTIFICATION_QUEUE,
     async (job) => {

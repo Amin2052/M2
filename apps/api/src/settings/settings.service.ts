@@ -41,10 +41,7 @@ export class SettingsService {
     return (await this.readAll()).settings[key];
   }
 
-  async update(
-    actor: StaffActor,
-    patch: Record<string, unknown>,
-  ): Promise<SettingsUpdateResult> {
+  async update(actor: StaffActor, patch: Record<string, unknown>): Promise<SettingsUpdateResult> {
     const unknownKeys = Object.keys(patch).filter((key) => !isSettingKey(key));
     if (unknownKeys.length > 0) {
       throw new HttpException(
@@ -74,7 +71,11 @@ export class SettingsService {
 
     if (Object.keys(errors).length > 0) {
       throw new HttpException(
-        { code: "VALIDATION_FAILED", message: "Check the highlighted fields.", fieldErrors: errors },
+        {
+          code: "VALIDATION_FAILED",
+          message: "Check the highlighted fields.",
+          fieldErrors: errors,
+        },
         HttpStatus.BAD_REQUEST,
       );
     }

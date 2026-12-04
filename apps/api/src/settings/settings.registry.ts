@@ -52,9 +52,6 @@ export function defaultSettings(): SettingsShape {
   return result as SettingsShape;
 }
 
-export function parseSettingValue<K extends SettingKey>(
-  key: K,
-  value: unknown,
-): SettingsShape[K] {
+export function parseSettingValue<K extends SettingKey>(key: K, value: unknown): SettingsShape[K] {
   return SETTING_DEFINITIONS[key].parse(value) as SettingsShape[K];
 }

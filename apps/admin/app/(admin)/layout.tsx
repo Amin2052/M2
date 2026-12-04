@@ -47,21 +47,25 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         <p className="px-2 text-xs text-muted">Staff panel</p>
 
         <nav className="mt-6 flex flex-col gap-1">
-          {NAV_ITEMS.filter((item) => item.permission === null || can(item.permission)).map((item) => {
-            const active = pathname.startsWith(item.href);
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                aria-current={active ? "page" : undefined}
-                className={`rounded-[var(--radius-control)] px-3 py-2 text-sm ${
-                  active ? "bg-primary/10 font-medium text-primary" : "text-muted hover:bg-surface-soft hover:text-ink"
-                }`}
-              >
-                {item.label}
-              </Link>
-            );
-          })}
+          {NAV_ITEMS.filter((item) => item.permission === null || can(item.permission)).map(
+            (item) => {
+              const active = pathname.startsWith(item.href);
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  aria-current={active ? "page" : undefined}
+                  className={`rounded-[var(--radius-control)] px-3 py-2 text-sm ${
+                    active
+                      ? "bg-primary/10 font-medium text-primary"
+                      : "text-muted hover:bg-surface-soft hover:text-ink"
+                  }`}
+                >
+                  {item.label}
+                </Link>
+              );
+            },
+          )}
         </nav>
       </aside>
 

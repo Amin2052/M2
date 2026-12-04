@@ -1,8 +1,9 @@
 import type { ApiErrorBody } from "@bd/contracts";
 
-const API_BASE_URL = (
-  process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000/api/v1"
-).replace(/\/$/, "");
+const API_BASE_URL = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000/api/v1").replace(
+  /\/$/,
+  "",
+);
 
 export class ApiError extends Error {
   constructor(
@@ -53,7 +54,9 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   const payload = text ? (JSON.parse(text) as unknown) : null;
 
   if (!response.ok) {
-    const body = (payload ?? {}) as Partial<ApiErrorBody> & { fieldErrors?: Record<string, string[]> };
+    const body = (payload ?? {}) as Partial<ApiErrorBody> & {
+      fieldErrors?: Record<string, string[]>;
+    };
     throw new ApiError(
       response.status,
       body.code ?? "UNEXPECTED_ERROR",

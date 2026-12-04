@@ -31,7 +31,9 @@ describe("loadEnv", () => {
   });
 
   it("applies documented defaults", () => {
-    const env = loadEnv({ DATABASE_URL: "postgresql://u:p@localhost:5432/db" } as NodeJS.ProcessEnv);
+    const env = loadEnv({
+      DATABASE_URL: "postgresql://u:p@localhost:5432/db",
+    } as NodeJS.ProcessEnv);
     expect(env.OUTBOX_BATCH_SIZE).toBe(20);
     expect(env.OUTBOX_MAX_ATTEMPTS).toBe(8);
     expect(env.NODE_ENV).toBe("development");

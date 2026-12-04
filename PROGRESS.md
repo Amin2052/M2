@@ -1,7 +1,7 @@
 # PROGRESS
 
-**Updated:** 2026-12-03
-**Current phase:** Phase 2 — authentication, admin access, core infrastructure (slice 3 written, not yet run)
+**Updated:** 2026-12-04
+**Current phase:** Phase 2 — authentication, admin access, core infrastructure (slice 3 verified at unit level; H1 closed; phase gate pending)
 **Branch:** `freebuff/ad6722a2a2d49ef56b979b97`
 
 ## Phase 1 — DONE
@@ -45,18 +45,18 @@ allowance after expiry, login history, and global deny-by-default
 
 ## Verification actually run
 
-| Command                                              | Result                                                                                                       |
-| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `npm run format:check`                               | pass                                                                                                         |
-| `npm run lint`                                       | pass, 0 warnings                                                                                             |
-| `npm run typecheck`                                  | pass, all workspaces (Prisma client regenerated first)                                                       |
-| `npm test`                                           | pass, 134 tests (API 121, worker 1, validation 12)                                                           |
-| `npm run build`                                      | pass, API + worker tsc, storefront and admin Next builds                                                     |
-| `prisma validate`                                    | pass                                                                                                         |
-| `prisma migrate diff` vs `0001`–`0003` DDL           | identical apart from handwritten `CHECK` constraints, extensions and the split `ADD COLUMN`                  |
-| `scripts/secret-scan.sh`, `scripts/scope-check.sh`   | pass                                                                                                         |
-| Live API without a database                          | health 200; `/auth/me` 401 with `correlationId`; login and both 2FA endpoints 400 with field errors; `/auth/2fa/disable` 401; unhandled error 500 as a generic envelope |
-| RFC 6238 TOTP vectors                                | pass (T=59 and T=1111111109), plus skew, stale-code and replay cases                                          |
+| Command                                            | Result                                                                                                                                                                  |
+| -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run format:check`                             | pass                                                                                                                                                                    |
+| `npm run lint`                                     | pass, 0 warnings                                                                                                                                                        |
+| `npm run typecheck`                                | pass, all workspaces (Prisma client regenerated first)                                                                                                                  |
+| `npm test`                                         | pass, 134 tests (API 121, worker 1, validation 12)                                                                                                                      |
+| `npm run build`                                    | pass, API + worker tsc, storefront and admin Next builds                                                                                                                |
+| `prisma validate`                                  | pass                                                                                                                                                                    |
+| `prisma migrate diff` vs `0001`–`0003` DDL         | identical apart from handwritten `CHECK` constraints, extensions and the split `ADD COLUMN`                                                                             |
+| `scripts/secret-scan.sh`, `scripts/scope-check.sh` | pass                                                                                                                                                                    |
+| Live API without a database                        | health 200; `/auth/me` 401 with `correlationId`; login and both 2FA endpoints 400 with field errors; `/auth/2fa/disable` 401; unhandled error 500 as a generic envelope |
+| RFC 6238 TOTP vectors                              | pass (T=59 and T=1111111109), plus skew, stale-code and replay cases                                                                                                    |
 
 Not verified locally: applying migrations and running the seed against a real
 PostgreSQL, and therefore every flow that touches the database end to end —
@@ -65,16 +65,15 @@ migrations, seeds, and asserts the identity and 2FA tables exist.
 
 ## Exact next action
 
-Continue Phase 2 with **P2-06 (audit service and append-only `audit_events`)**,
-then P2-03 (password reset).
+Run the **Phase 2 gate review** (`reviews/phase-2/gate-review.md`), then start
+Phase 3 (catalog). Before the gate closes, decide H2 (a real mail transport is
+still owner-supplied) and record the P2-11 storefront-slug dependency.
 
-1. `0004_audit` migration with `audit_events` (who, what, when, IP/session,
-   old/new values) and a grant model where the application role cannot update or
-   delete.
-2. Emit from sign-in success/failure, lockout, 2FA enrol/confirm/disable, session
-   revocation and role/permission changes.
-3. Then P2-03 (reset tokens), P2-07 (settings), P2-08/P2-09 (notifications and
-   Redis throttling), P2-10 (admin shell with the challenge flow), P2-11 (locale).
+1. Re-read `reviews/phase-2/slice-3-review.md`; H1 is closed, H2–H7 are open and
+   documented.
+2. Confirm CI (which applies migrations to a real PostgreSQL 17) is green; the
+   myself-run portion stops at T1 because this VM has no database (B-2).
+3. Then Phase 3: categories, brands, products, variants, media, per-locale slugs.
 
 ## Context for the next session
 
@@ -83,12 +82,21 @@ Read `AGENTS.md`, `WORKPLAN.md` sections 5.1 and 9.1–9.5, `DECISIONS.md`
 `reviews/phase-2/` reports before changing code. `WORKPLAN.md` is a condensed
 restatement until the verbatim `CM2.md` is committed (B-1).
 
-## Phase 2, slice 3 — WRITTEN, NOT VERIFIED (P2-03, P2-06, P2-07, P2-09, P2-10; P2-08 and P2-11 partial)
+## Phase 2, slice 3 — DONE (P2-03, P2-06, P2-07, P2-08, P2-09, P2-10; P2-11 partial)
 
-The owner asked for the remaining code to be written without running the build or the
-test suite this round, so **none of the following has been compiled, tested or executed**.
-It is source and migrations only. Read `reviews/phase-2/slice-3-review.md` for the findings
-that must be cleared before the gate.
+Written first without running anything, then verified on 2026-12-04. Results:
+`format:check` pass, `lint` pass (0 warnings), `typecheck` pass across all seven
+workspaces, `test` pass (14 files / 139 tests in the API, 6 in the worker, 12 in
+`@bd/validation`, 157 total), `build` pass (API, worker, storefront, admin).
+`prisma validate` passes, and `prisma migrate diff --from-empty --to-schema`
+matches the hand-written `0001`–`0006`: every table, enum, column and index name
+agrees (14 tables, 29 indexes). Read `reviews/phase-2/slice-3-review.md` for the
+findings; H1 is closed, H2–H7 remain open and documented.
+
+First-pass defects found and fixed by running the checks: two admin type errors
+(`/auth/me` returns a session without `sessionId`; the login outcome has no
+discriminator field), a wrong 4+7 digit group in `formatBdPhone`, a `maskPhone`
+test that miscounted the hidden digits, and a Redis reply read as an array.
 
 - **Audit (P2-06).** `0004_audit` creates `audit_events` with a `BEFORE UPDATE OR DELETE`
   trigger that raises, so the log is append-only in the database. `AuditService` redacts
@@ -103,13 +111,14 @@ that must be cleared before the gate.
 - **Settings (P2-07).** `0005`-free; the Phase 1 `settings` table now has a typed registry
   (`store.*`, `orders.*`, `inventory.*`, `security.*`, `notifications.*`) with per-key Zod
   validation, `UNKNOWN_SETTING` rejection and before/after audit.
-- **Notifications and OTP (P2-08, partial).** `outbox_events` is written by the API and
+- **Notifications and OTP (P2-08).** `outbox_events` is written by the API and
   relayed by the worker. `otp_challenges` stores Argon2id digests, throttles per phone and
   IP, and enforces a global daily SMS cap. No HTTP OTP route is exposed yet; the service is
-  for checkout, wishlist and returns. **Still open:** replacing the process-local sign-in
-  throttle with Redis.
+  for checkout, wishlist and returns. Sign-in, password-reset and OTP limits now share
+  the Redis sliding window described in ADR-018, with a process-local fallback when
+  `REDIS_URL` is unset or Redis errors.
 - **Worker (P2-09).** `apps/worker` now owns the relay and delivery: `FOR UPDATE SKIP
-  LOCKED` claiming, one BullMQ job per attempt, exponential `available_at`, `DEAD` after
+LOCKED` claiming, one BullMQ job per attempt, exponential `available_at`, `DEAD` after
   eight attempts, stale-lock recovery, and payload clearing once delivered. Without
   `REDIS_URL` the relay stays idle and says so at startup.
 - **Admin (P2-10).** Shell with permission-filtered navigation, sign-in with the challenge
@@ -118,5 +127,7 @@ that must be cleared before the gate.
 - **Locale (P2-11, partial).** `@bd/contracts` gains `locale.ts` (BDT from integer poisha,
   Bangla digits, `Asia/Dhaka` dates, +880 phone normalisation) and `notifications.ts`
   (shared copy). Per-locale storefront slugs wait for the catalog.
-- **Migrations `0004`–`0006`** were written by hand and have **not** been diffed against
-  `prisma migrate diff` this round.
+- **Migrations `0004`–`0006`** were written by hand and have now been diffed against
+  `prisma migrate diff --from-empty --to-schema prisma/schema.prisma --script`: no
+  missing or extra table, enum, column or index. They have still never been applied to
+  a real database from this VM (B-2).

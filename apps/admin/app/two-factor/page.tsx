@@ -77,7 +77,10 @@ export default function TwoFactorPage() {
   return (
     <main className="grid min-h-dvh place-items-center px-4 py-10">
       <div className="w-full max-w-md">
-        <Card title="Set up two-step verification" description="Required for accounts with administrative access.">
+        <Card
+          title="Set up two-step verification"
+          description="Required for accounts with administrative access."
+        >
           {stage === "starting" ? (
             <div className="flex items-center gap-3 text-sm text-muted">
               <Spinner className="size-4" /> Preparing your secret…
@@ -96,19 +99,16 @@ export default function TwoFactorPage() {
           {stage === "scan" && enrolment ? (
             <form className="flex flex-col gap-4" onSubmit={onConfirm} noValidate>
               <ol className="flex flex-col gap-3 text-sm text-ink">
-                <li>
-                  1. Open your authenticator app and add an account with the key below.
-                </li>
-                <li>
-                  2. Enter the 6-digit code it shows to finish.
-                </li>
+                <li>1. Open your authenticator app and add an account with the key below.</li>
+                <li>2. Enter the 6-digit code it shows to finish.</li>
               </ol>
 
               <div className="rounded-[var(--radius-control)] border border-line bg-surface-soft p-3">
                 <p className="text-xs font-medium text-muted">Setup key</p>
                 <p className="mt-1 break-all font-mono text-sm text-ink">{enrolment.secret}</p>
                 <p className="mt-2 text-xs text-muted">
-                  Issuer: BD Commerce · {enrolment.digits} digits · refreshes every {enrolment.period}s
+                  Issuer: BD Commerce · {enrolment.digits} digits · refreshes every{" "}
+                  {enrolment.period}s
                 </p>
               </div>
 

@@ -122,7 +122,10 @@ export default function LoginPage() {
                 Sign in
               </Button>
 
-              <Link href="/reset-password" className="text-center text-sm text-muted hover:text-ink">
+              <Link
+                href="/reset-password"
+                className="text-center text-sm text-muted hover:text-ink"
+              >
                 Forgot your password?
               </Link>
             </form>

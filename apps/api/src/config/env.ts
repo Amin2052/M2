@@ -15,6 +15,11 @@ const envSchema = z.object({
   CORS_ALLOWED_ORIGINS: z.string().default("http://localhost:3000,http://localhost:3001"),
   APP_VERSION: z.string().trim().min(1).default("0.1.0"),
 
+  // --- Redis (distributed rate limiting, queue foundation) ---
+  /** When unset, rate limits apply per API process instead of per cluster. */
+  REDIS_URL: z.string().trim().min(1).optional(),
+  REDIS_KEY_PREFIX: z.string().trim().min(1).max(32).default("bd"),
+
   // --- Staff authentication (Phase 2) ---
   /** Optional here so unit tests and `prisma generate` need no database. */
   DATABASE_URL: z.string().trim().min(1).optional(),

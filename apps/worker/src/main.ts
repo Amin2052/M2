@@ -2,7 +2,11 @@ import { Queue, type Worker } from "bullmq";
 import { Pool } from "pg";
 
 import { loadEnv, parseRedisUrl } from "./config.js";
-import { NOTIFICATION_QUEUE, createNotificationWorker, type NotificationJob } from "./notification.processor.js";
+import {
+  NOTIFICATION_QUEUE,
+  createNotificationWorker,
+  type NotificationJob,
+} from "./notification.processor.js";
 import { OutboxRelay } from "./outbox.relay.js";
 import { OutboxRepository } from "./outbox.repository.js";
 import { WorkerRuntime } from "./runtime.js";

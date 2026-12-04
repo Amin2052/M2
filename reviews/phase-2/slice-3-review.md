@@ -17,18 +17,24 @@ behaviour. This document must not be read as "verified".
 
 ## What was added
 
-| Area | Files | Notes |
-| --- | --- | --- |
-| Audit | `api/src/audit/*`, `migrations/0004_audit` | Append-only trigger, redaction, keyset list, `audit.view` |
-| Outbox | `migrations/0005_outbox`, `api/src/notifications/*` | Written with the change; relayed by the worker |
-| Password reset | `identity/password-reset/*`, `POST /auth/password-reset/{request,confirm}` | No enumeration; single live link; sessions revoked |
-| Settings | `api/src/settings/*`, `GET|PATCH /settings` | Typed registry, per-key validation, audit before/after |
-| OTP | `api/src/otp/*`, `migrations/0006_otp` | Argon2id-hashed codes, per-phone/IP throttle, daily cap |
-| Worker | `worker/src/{config,outbox.repository,senders,notification.processor,outbox.relay,main}.ts` | BullMQ + ledger retries + dead letters |
-| Admin | `admin/app/**`, `admin/lib/*`, `admin/components/ui.tsx` | Login, 2FA challenge, enrolment, reset, settings, audit |
-| Locale | `contracts/src/locale.ts`, `contracts/src/notifications.ts` | BDT formatting, Bangla digits, phone normalisation |
+| Area           | Files                                                                                       | Notes                                                     |
+| -------------- | ------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| Audit          | `api/src/audit/*`, `migrations/0004_audit`                                                  | Append-only trigger, redaction, keyset list, `audit.view` |
+| Outbox         | `migrations/0005_outbox`, `api/src/notifications/*`                                         | Written with the change; relayed by the worker            |
+| Password reset | `identity/password-reset/*`, `POST /auth/password-reset/{request,confirm}`                  | No enumeration; single live link; sessions revoked        |
+| Settings       | `api/src/settings/*`, `GET                                                                  | PATCH /settings`                                          | Typed registry, per-key validation, audit before/after |
+| OTP            | `api/src/otp/*`, `migrations/0006_otp`                                                      | Argon2id-hashed codes, per-phone/IP throttle, daily cap   |
+| Worker         | `worker/src/{config,outbox.repository,senders,notification.processor,outbox.relay,main}.ts` | BullMQ + ledger retries + dead letters                    |
+| Admin          | `admin/app/**`, `admin/lib/*`, `admin/components/ui.tsx`                                    | Login, 2FA challenge, enrolment, reset, settings, audit   |
+| Locale         | `contracts/src/locale.ts`, `contracts/src/notifications.ts`                                 | BDT formatting, Bangla digits, phone normalisation        |
 
 ## Findings
+
+**H1 — CLOSED 2026-12-04.** Replaced by a Redis-backed sliding window
+(`common/rate-limit/`) used by sign-in, password reset and OTP issuance, with a
+process-local fallback when `REDIS_URL` is unset or Redis errors. Four new tests
+cover the local window, the script arguments, the blocked reply and the fallback.
+The original finding is kept below for the record.
 
 **H1 (must fix before the Phase 2 gate) — `P2-08` is only partly done.**
 The sign-in throttle is still process-local (`LoginThrottle` in `auth.service.ts`). With

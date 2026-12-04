@@ -89,7 +89,8 @@ export function normalizeBdPhone(input: string): string | null {
 /** `+8801712345678` -> `01712-345678` for display to a Bangladeshi reader. */
 export function formatBdPhone(e164: string, locale: Locale = DEFAULT_LOCALE): string {
   const local = e164.startsWith("+880") ? `0${e164.slice(4)}` : e164;
-  const grouped = /^0\d{4}\d{6}$/.test(local) ? `${local.slice(0, 6)}-${local.slice(6)}` : local;
+  // Bangladeshi mobile numbers are written 5 + 6 digits after the trunk zero.
+  const grouped = /^0\d{4}\d{6}$/.test(local) ? `${local.slice(0, 5)}-${local.slice(5)}` : local;
   return toLocaleDigits(grouped, locale);
 }
 
