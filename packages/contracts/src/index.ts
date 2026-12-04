@@ -1,5 +1,6 @@
 /** Shared API transport contracts (workplan section 7). */
 
+export * from "./catalog.js";
 export * from "./identity.js";
 export * from "./locale.js";
 export * from "./notifications.js";

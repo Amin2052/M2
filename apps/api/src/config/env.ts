@@ -57,6 +57,13 @@ const envSchema = z.object({
   /** Global daily ceiling on issued codes, to bound the SMS bill. */
   OTP_DAILY_CAP: z.coerce.number().int().min(1).max(100000).default(500),
   OTP_REQUESTS_PER_HOUR: z.coerce.number().int().min(1).max(100).default(5),
+
+  // --- Catalog media (Phase 3) ---
+  /**
+   * Public base URL of the media bucket/CDN. When unset, media rows carry their
+   * storage key and `url` is `null` rather than a made-up host.
+   */
+  MEDIA_PUBLIC_BASE_URL: z.string().trim().url().optional(),
 });
 
 export type AppEnv = z.infer<typeof envSchema> & {

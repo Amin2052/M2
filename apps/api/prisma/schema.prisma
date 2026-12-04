@@ -341,3 +341,300 @@ model OtpChallenge {
   @@index([expiresAt])
   @@map("otp_challenges")
 }
+
+// ---------------------------------------------------------------------------
+// Catalog (Phase 3)
+//
+// Customer-facing text lives in per-locale translation tables rather than a
+// locale-keyed JSON blob: (locale, slug) can then be a real unique constraint,
+// search can index each language separately, and a missing translation is a
+// missing row the service can fall back from instead of a nullable JSON key.
+// ---------------------------------------------------------------------------
+
+enum Locale {
+  en
+  bn
+}
+
+/// Publishing is a review workflow: staff can only move a record along the
+/// transitions in `catalog.domain.ts`, and `catalog.publish` is a separate
+/// permission from `catalog.edit`.
+enum CatalogStatus {
+  DRAFT
+  IN_REVIEW
+  PUBLISHED
+  ARCHIVED
+}
+
+enum VariantStatus {
+  ACTIVE
+  INACTIVE
+}
+
+model Category {
+  id          String        @id @default(uuid()) @db.Uuid
+  parentId    String?       @map("parent_id") @db.Uuid
+  sortOrder   Int           @default(0) @map("sort_order")
+  status      CatalogStatus @default(DRAFT)
+  publishedAt DateTime?     @map("published_at")
+  createdAt   DateTime      @default(now()) @map("created_at")
+  updatedAt   DateTime      @updatedAt @map("updated_at")
+  deletedAt   DateTime?     @map("deleted_at")
+
+  parent       Category?             @relation("CategoryTree", fields: [parentId], references: [id], onDelete: Restrict)
+  children     Category[]            @relation("CategoryTree")
+  translations CategoryTranslation[]
+  products     ProductCategory[]
+
+  @@index([parentId, sortOrder])
+  @@index([status, sortOrder])
+  @@map("categories")
+}
+
+model CategoryTranslation {
+  id              String   @id @default(uuid()) @db.Uuid
+  categoryId      String   @map("category_id") @db.Uuid
+  locale          Locale
+  name            String
+  slug            String
+  description     String   @default("")
+  metaTitle       String?  @map("meta_title")
+  metaDescription String?  @map("meta_description")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  category Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@unique([categoryId, locale])
+  @@unique([locale, slug])
+  @@index([name])
+  @@map("category_translations")
+}
+
+model Brand {
+  id        String        @id @default(uuid()) @db.Uuid
+  status    CatalogStatus @default(DRAFT)
+  logoKey   String?       @map("logo_key")
+  websiteUrl String?      @map("website_url")
+  createdAt DateTime      @default(now()) @map("created_at")
+  updatedAt DateTime      @updatedAt @map("updated_at")
+  deletedAt DateTime?     @map("deleted_at")
+
+  translations BrandTranslation[]
+  products     Product[]
+
+  @@index([status])
+  @@map("brands")
+}
+
+model BrandTranslation {
+  id        String   @id @default(uuid()) @db.Uuid
+  brandId   String   @map("brand_id") @db.Uuid
+  locale    Locale
+  name      String
+  slug      String
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  brand Brand @relation(fields: [brandId], references: [id], onDelete: Cascade)
+
+  @@unique([brandId, locale])
+  @@unique([locale, slug])
+  @@map("brand_translations")
+}
+
+model Product {
+  id         String        @id @default(uuid()) @db.Uuid
+  code       String        @unique @db.Citext
+  brandId    String?       @map("brand_id") @db.Uuid
+  status     CatalogStatus @default(DRAFT)
+  publishedAt DateTime?    @map("published_at")
+  createdById String?      @map("created_by_id") @db.Uuid
+  updatedById String?      @map("updated_by_id") @db.Uuid
+  createdAt  DateTime      @default(now()) @map("created_at")
+  updatedAt  DateTime      @updatedAt @map("updated_at")
+  deletedAt  DateTime?     @map("deleted_at")
+
+  brand        Brand?                @relation(fields: [brandId], references: [id], onDelete: SetNull)
+  translations ProductTranslation[]
+  categories   ProductCategory[]
+  options      ProductOption[]
+  variants     ProductVariant[]
+  media        ProductMedia[]
+  revisions    ProductRevision[]
+
+  @@index([status, publishedAt])
+  @@index([brandId])
+  @@index([code])
+  @@map("products")
+}
+
+model ProductTranslation {
+  id               String   @id @default(uuid()) @db.Uuid
+  productId        String   @map("product_id") @db.Uuid
+  locale           Locale
+  name             String
+  slug             String
+  shortDescription String   @default("") @map("short_description")
+  description      String   @default("")
+  metaTitle        String?  @map("meta_title")
+  metaDescription  String?  @map("meta_description")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([productId, locale])
+  @@unique([locale, slug])
+  @@index([name])
+  @@map("product_translations")
+}
+
+/// A product can sit in several categories; exactly one is primary, enforced by
+/// the service inside the same transaction that rewrites the links.
+model ProductCategory {
+  productId  String  @map("product_id") @db.Uuid
+  categoryId String  @map("category_id") @db.Uuid
+  isPrimary  Boolean @default(false) @map("is_primary")
+
+  product  Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  category Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@id([productId, categoryId])
+  @@index([categoryId])
+  @@map("product_categories")
+}
+
+model ProductOption {
+  id        String @id @default(uuid()) @db.Uuid
+  productId String @map("product_id") @db.Uuid
+  code      String
+  sortOrder Int    @default(0) @map("sort_order")
+
+  product     Product                @relation(fields: [productId], references: [id], onDelete: Cascade)
+  translations ProductOptionTranslation[]
+  values      ProductOptionValue[]
+
+  @@unique([productId, code])
+  @@map("product_options")
+}
+
+model ProductOptionTranslation {
+  id       String @id @default(uuid()) @db.Uuid
+  optionId String @map("option_id") @db.Uuid
+  locale   Locale
+  name     String
+
+  option ProductOption @relation(fields: [optionId], references: [id], onDelete: Cascade)
+
+  @@unique([optionId, locale])
+  @@map("product_option_translations")
+}
+
+model ProductOptionValue {
+  id        String @id @default(uuid()) @db.Uuid
+  optionId  String @map("option_id") @db.Uuid
+  code      String
+  sortOrder Int    @default(0) @map("sort_order")
+
+  option       ProductOption                  @relation(fields: [optionId], references: [id], onDelete: Cascade)
+  translations ProductOptionValueTranslation[]
+  variants     VariantOptionValue[]
+
+  @@unique([optionId, code])
+  @@map("product_option_values")
+}
+
+model ProductOptionValueTranslation {
+  id            String @id @default(uuid()) @db.Uuid
+  optionValueId String @map("option_value_id") @db.Uuid
+  locale        Locale
+  name          String
+
+  optionValue ProductOptionValue @relation(fields: [optionValueId], references: [id], onDelete: Cascade)
+
+  @@unique([optionValueId, locale])
+  @@map("product_option_value_translations")
+}
+
+/// Price is an integer number of poisha (ADR-017). A float never reaches the
+/// database, the API or the storefront.
+model ProductVariant {
+  id                  String        @id @default(uuid()) @db.Uuid
+  productId           String        @map("product_id") @db.Uuid
+  sku                 String        @unique @db.Citext
+  pricePoisha         Int           @map("price_poisha")
+  compareAtPricePoisha Int?         @map("compare_at_price_poisha")
+  weightGrams         Int?          @map("weight_grams")
+  status              VariantStatus @default(ACTIVE)
+  position            Int           @default(0)
+  createdAt           DateTime      @default(now()) @map("created_at")
+  updatedAt           DateTime      @updatedAt @map("updated_at")
+
+  product     Product              @relation(fields: [productId], references: [id], onDelete: Cascade)
+  optionValues VariantOptionValue[]
+  mediaLinks   ProductMediaVariantLink[]
+
+  @@index([productId, position])
+  @@map("product_variants")
+}
+
+model VariantOptionValue {
+  variantId     String @map("variant_id") @db.Uuid
+  optionValueId String @map("option_value_id") @db.Uuid
+
+  variant     ProductVariant     @relation(fields: [variantId], references: [id], onDelete: Cascade)
+  optionValue ProductOptionValue @relation(fields: [optionValueId], references: [id], onDelete: Cascade)
+
+  @@id([variantId, optionValueId])
+  @@index([optionValueId])
+  @@map("variant_option_values")
+}
+
+/// The object itself lives in S3-compatible storage; the row holds the key and
+/// the metadata needed to render without a second request.
+model ProductMedia {
+  id         String   @id @default(uuid()) @db.Uuid
+  productId  String   @map("product_id") @db.Uuid
+  storageKey String   @unique @map("storage_key")
+  mimeType   String   @map("mime_type")
+  width      Int
+  height     Int
+  altEn      String?  @map("alt_en")
+  altBn      String?  @map("alt_bn")
+  position   Int      @default(0)
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  product      Product                     @relation(fields: [productId], references: [id], onDelete: Cascade)
+  variantLinks ProductMediaVariantLink[]
+
+  @@index([productId, position])
+  @@map("product_media")
+}
+
+model ProductMediaVariantLink {
+  mediaId   String @map("media_id") @db.Uuid
+  variantId String @map("variant_id") @db.Uuid
+
+  media   ProductMedia   @relation(fields: [mediaId], references: [id], onDelete: Cascade)
+  variant ProductVariant @relation(fields: [variantId], references: [id], onDelete: Cascade)
+
+  @@id([mediaId, variantId])
+  @@map("product_media_variant_links")
+}
+
+/// Written on every publish, so a customer-facing change can be traced back to
+/// the exact snapshot that was approved.
+model ProductRevision {
+  id             String   @id @default(uuid()) @db.Uuid
+  productId      String   @map("product_id") @db.Uuid
+  revisionNumber Int      @map("revision_number")
+  snapshot       Json
+  publishedById  String?  @map("published_by_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([productId, revisionNumber])
+  @@map("product_revisions")
+}

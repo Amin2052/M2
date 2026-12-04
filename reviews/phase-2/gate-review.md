@@ -12,21 +12,21 @@ the deterministic scripts and the evidence log, not on the implementer's summary
 
 ## Scope covered by this gate
 
-| Task | Deliverable                                                                                                                                     | Status             |
-| ---- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
-| P2-01 | `0002_identity` + identity tables                                                                                                               | DONE               |
-| P2-00 | Permission catalogue and six system roles, seeded idempotently                                                                                  | DONE               |
-| P2-02 | Staff sign-in, opaque sessions, revocation, login history, lockout with fresh allowance after expiry                                            | DONE               |
-| P2-04 | Deny-by-default `AuthGuard` + `PermissionsGuard`, permission policy                                                                              | DONE               |
-| P2-05 | Mandatory TOTP 2FA for privileged roles, recovery codes, replay protection                                                                       | DONE               |
-| P2-12 | `AllExceptionsFilter` → documented `ApiErrorBody` with `correlationId`                                                                           | DONE               |
-| P2-03 | Password reset, hashed single-use tokens, session revocation                                                                                     | DONE (unit-level)  |
-| P2-06 | Append-only `audit_events` (trigger-enforced), redaction, `GET /audit-events`                                                                     | DONE (unit-level)  |
-| P2-07 | Typed settings registry, `GET`/`PATCH /settings`, before/after audit                                                                             | DONE (unit-level)  |
-| P2-08 | Outbox, notification log sender, OTP service, Redis sliding-window limiting for sign-in/reset/OTP                                                | DONE (unit-level)  |
-| P2-09 | Worker relay + BullMQ processor, exponential backoff, dead letters, stale-lock recovery                                                          | DONE (unit-level)  |
-| P2-10 | Admin shell: sign-in, 2FA challenge and enrolment, reset, settings, audit table                                                                  | DONE (unit-level)  |
-| P2-11 | Locale infrastructure (`en`/`bn`, BDT from poisha, Bangla digits, `+880` normalisation, `Asia/Dhaka` dates); per-locale storefront slugs deferred  | PARTIAL (carried)  |
+| Task  | Deliverable                                                                                                                                       | Status            |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
+| P2-01 | `0002_identity` + identity tables                                                                                                                 | DONE              |
+| P2-00 | Permission catalogue and six system roles, seeded idempotently                                                                                    | DONE              |
+| P2-02 | Staff sign-in, opaque sessions, revocation, login history, lockout with fresh allowance after expiry                                              | DONE              |
+| P2-04 | Deny-by-default `AuthGuard` + `PermissionsGuard`, permission policy                                                                               | DONE              |
+| P2-05 | Mandatory TOTP 2FA for privileged roles, recovery codes, replay protection                                                                        | DONE              |
+| P2-12 | `AllExceptionsFilter` → documented `ApiErrorBody` with `correlationId`                                                                            | DONE              |
+| P2-03 | Password reset, hashed single-use tokens, session revocation                                                                                      | DONE (unit-level) |
+| P2-06 | Append-only `audit_events` (trigger-enforced), redaction, `GET /audit-events`                                                                     | DONE (unit-level) |
+| P2-07 | Typed settings registry, `GET`/`PATCH /settings`, before/after audit                                                                              | DONE (unit-level) |
+| P2-08 | Outbox, notification log sender, OTP service, Redis sliding-window limiting for sign-in/reset/OTP                                                 | DONE (unit-level) |
+| P2-09 | Worker relay + BullMQ processor, exponential backoff, dead letters, stale-lock recovery                                                           | DONE (unit-level) |
+| P2-10 | Admin shell: sign-in, 2FA challenge and enrolment, reset, settings, audit table                                                                   | DONE (unit-level) |
+| P2-11 | Locale infrastructure (`en`/`bn`, BDT from poisha, Bangla digits, `+880` normalisation, `Asia/Dhaka` dates); per-locale storefront slugs deferred | PARTIAL (carried) |
 
 `unit-level` means the code paths and their tests pass, but the PostgreSQL-backed flow has
 not been executed in this VM (B-2). It is not a claim of T2 verification.
@@ -35,19 +35,19 @@ not been executed in this VM (B-2). It is not a claim of T2 verification.
 
 All run on 2026-12-04 from the repository root, Node 24.22.1 / npm 11.19.1.
 
-| Command                                                             | Result                                                                                                   |
-| ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `scripts/verify-phase.sh 2` (format, lint, typecheck, test, build, secret scan, scope check) | `PHASE 2 GATE: PASSED` — 7/7 checks, 0 failures (`reviews/phase-2/verify-20261204T034142Z.log`)  |
-| `npm run format:check`                                              | pass                                                                                                     |
-| `npm run lint`                                                      | pass, 0 errors, 0 warnings                                                                               |
-| `npm run typecheck`                                                 | pass, all 7 workspaces (Prisma client regenerated first)                                                 |
-| `npm test`                                                          | pass — API 139 tests in 14 files, worker 6 in 2 files, `@bd/validation` 12 in 1 file = **157 tests**     |
-| `npm run build`                                                     | pass — API + worker `tsc`, storefront and admin Next production builds                                   |
-| `prisma validate`                                                   | `The schema at prisma/schema.prisma is valid`                                                            |
-| `prisma migrate diff --from-empty --to-schema prisma/schema.prisma --script` | 14 `CREATE TABLE`, 29 indexes, 8 `CREATE TYPE`                                                |
-| Table/enum names in that diff vs `0001`–`0006` concatenated          | empty diff on both lists — no missing or extra table or enum                                             |
-| `scripts/secret-scan.sh`                                            | pass                                                                                                     |
-| `scripts/scope-check.sh`                                            | pass                                                                                                     |
+| Command                                                                                      | Result                                                                                               |
+| -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `scripts/verify-phase.sh 2` (format, lint, typecheck, test, build, secret scan, scope check) | `PHASE 2 GATE: PASSED` — 7/7 checks, 0 failures (`reviews/phase-2/verify-20261204T034142Z.log`)      |
+| `npm run format:check`                                                                       | pass                                                                                                 |
+| `npm run lint`                                                                               | pass, 0 errors, 0 warnings                                                                           |
+| `npm run typecheck`                                                                          | pass, all 7 workspaces (Prisma client regenerated first)                                             |
+| `npm test`                                                                                   | pass — API 139 tests in 14 files, worker 6 in 2 files, `@bd/validation` 12 in 1 file = **157 tests** |
+| `npm run build`                                                                              | pass — API + worker `tsc`, storefront and admin Next production builds                               |
+| `prisma validate`                                                                            | `The schema at prisma/schema.prisma is valid`                                                        |
+| `prisma migrate diff --from-empty --to-schema prisma/schema.prisma --script`                 | 14 `CREATE TABLE`, 29 indexes, 8 `CREATE TYPE`                                                       |
+| Table/enum names in that diff vs `0001`–`0006` concatenated                                  | empty diff on both lists — no missing or extra table or enum                                         |
+| `scripts/secret-scan.sh`                                                                     | pass                                                                                                 |
+| `scripts/scope-check.sh`                                                                     | pass                                                                                                 |
 
 Defects the suite caught and that were fixed before this gate (commit `56f4463`): two admin
 type errors (`/auth/me` has no `sessionId`; the login outcome has no discriminator field), a

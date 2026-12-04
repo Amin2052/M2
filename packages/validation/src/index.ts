@@ -131,3 +131,156 @@ export const passwordResetConfirmSchema = z.object({
   password: staffPasswordSchema,
 });
 export type PasswordResetConfirmInput = z.infer<typeof passwordResetConfirmSchema>;
+
+// --- Catalog (Phase 3) -------------------------------------------------------
+
+/** Latin and Bangla letters, digits and single hyphens. Bangla slugs stay in Bangla. */
+export const slugPattern = /^[\p{L}\p{M}\p{N}]+(?:-[\p{L}\p{M}\p{N}]+)*$/u;
+
+export const productCodePattern = /^[A-Z0-9][A-Z0-9-]{2,31}$/;
+
+export const catalogTranslationSchema = z.object({
+  locale: localeSchema,
+  name: z.string().trim().min(2, "Enter at least 2 characters").max(200),
+  slug: z
+    .string()
+    .trim()
+    .min(1)
+    .max(200)
+    .regex(slugPattern, "Use letters, digits and hyphens only")
+    .optional(),
+  description: z.string().trim().max(20000).optional(),
+  metaTitle: z.string().trim().max(70).optional(),
+  metaDescription: z.string().trim().max(200).optional(),
+});
+export type CatalogTranslationInput = z.infer<typeof catalogTranslationSchema>;
+
+export const categoryInputSchema = z.object({
+  parentId: z.string().uuid().nullish(),
+  sortOrder: z.coerce.number().int().min(0).max(9999).default(0),
+  translations: z.array(catalogTranslationSchema).min(1).max(2),
+});
+export type CategoryInput = z.infer<typeof categoryInputSchema>;
+
+export const brandInputSchema = z.object({
+  logoKey: z.string().trim().max(300).nullish(),
+  websiteUrl: z.string().trim().url().max(300).nullish(),
+  translations: z.array(catalogTranslationSchema).min(1).max(2),
+});
+export type BrandInput = z.infer<typeof brandInputSchema>;
+
+/** `color:red` — an option code plus a value code, used to build variant labels. */
+export const variantOptionKeyPattern = /^[a-z0-9][a-z0-9-]{0,31}:[a-z0-9][a-z0-9-]{0,31}$/;
+
+export const productOptionValueInputSchema = z.object({
+  code: z
+    .string()
+    .trim()
+    .regex(/^[a-z0-9][a-z0-9-]{0,31}$/, "Use lowercase letters, digits and hyphens"),
+  translations: z
+    .array(z.object({ locale: localeSchema, name: z.string().trim().min(1).max(80) }))
+    .min(1)
+    .max(2),
+});
+
+export const productOptionInputSchema = z.object({
+  code: z
+    .string()
+    .trim()
+    .regex(/^[a-z0-9][a-z0-9-]{0,31}$/, "Use lowercase letters, digits and hyphens"),
+  sortOrder: z.coerce.number().int().min(0).max(999).default(0),
+  translations: z
+    .array(z.object({ locale: localeSchema, name: z.string().trim().min(1).max(80) }))
+    .min(1)
+    .max(2),
+  values: z.array(productOptionValueInputSchema).min(1).max(50),
+});
+export type ProductOptionInput = z.infer<typeof productOptionInputSchema>;
+
+export const productVariantInputSchema = z.object({
+  sku: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[A-Z0-9][A-Z0-9-]{2,47}$/, "Use 3–48 letters, digits or hyphens"),
+  pricePoisha: z.coerce.number().int().min(1, "Price must be at least ৳0.01").max(10_000_000_00),
+  compareAtPricePoisha: z.coerce.number().int().min(1).max(10_000_000_00).nullish(),
+  weightGrams: z.coerce.number().int().min(1).max(200_000).nullish(),
+  status: z.enum(["ACTIVE", "INACTIVE"]).default("ACTIVE"),
+  optionKeys: z.array(z.string().regex(variantOptionKeyPattern)).max(10).default([]),
+});
+export type ProductVariantInput = z.infer<typeof productVariantInputSchema>;
+
+export const productCreateSchema = z
+  .object({
+    code: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .regex(productCodePattern, "Use 3–32 letters, digits or hyphens"),
+    brandId: z.string().uuid().nullish(),
+    categoryIds: z.array(z.string().uuid()).min(1, "Choose at least one category").max(10),
+    primaryCategoryId: z.string().uuid(),
+    translations: z.array(catalogTranslationSchema).min(1).max(2),
+    options: z.array(productOptionInputSchema).max(10).default([]),
+    variants: z.array(productVariantInputSchema).min(1, "Add at least one variant").max(50),
+  })
+  .refine((value) => value.categoryIds.includes(value.primaryCategoryId), {
+    message: "The primary category must be one of the selected categories",
+    path: ["primaryCategoryId"],
+  });
+export type ProductCreateInput = z.infer<typeof productCreateSchema>;
+
+export const productUpdateSchema = z
+  .object({
+    brandId: z.string().uuid().nullish(),
+    categoryIds: z.array(z.string().uuid()).min(1).max(10).optional(),
+    primaryCategoryId: z.string().uuid().optional(),
+    translations: z.array(catalogTranslationSchema).min(1).max(2).optional(),
+    options: z.array(productOptionInputSchema).max(10).optional(),
+    variants: z.array(productVariantInputSchema).min(1).max(50).optional(),
+  })
+  .refine((value) => (value.options === undefined) === (value.variants === undefined), {
+    message: "Options and variants are replaced together, because variants point at option values",
+    path: ["variants"],
+  });
+export type ProductUpdateInput = z.infer<typeof productUpdateSchema>;
+
+export const catalogStatusSchema = z.object({
+  status: z.enum(["DRAFT", "IN_REVIEW", "PUBLISHED", "ARCHIVED"]),
+  note: z.string().trim().max(500).optional(),
+});
+export type CatalogStatusInput = z.infer<typeof catalogStatusSchema>;
+
+export const catalogListQuerySchema = z.object({
+  locale: localeSchema.default("en"),
+  limit: z.coerce.number().int().min(1).max(60).default(24),
+  cursor: z.string().trim().max(300).optional(),
+  category: z.string().trim().max(200).optional(),
+  brand: z.string().trim().max(200).optional(),
+  q: z.string().trim().max(120).optional(),
+  minPricePoisha: z.coerce.number().int().min(0).optional(),
+  maxPricePoisha: z.coerce.number().int().min(0).optional(),
+});
+export type CatalogListQuery = z.infer<typeof catalogListQuerySchema>;
+
+export const adminCatalogListQuerySchema = catalogListQuerySchema.extend({
+  status: z.enum(["DRAFT", "IN_REVIEW", "PUBLISHED", "ARCHIVED"]).optional(),
+});
+export type AdminCatalogListQuery = z.infer<typeof adminCatalogListQuerySchema>;
+
+export const productMediaInputSchema = z.object({
+  storageKey: z
+    .string()
+    .trim()
+    .min(3)
+    .max(300)
+    .regex(/^[\w./-]+$/, "Use a plain object key"),
+  mimeType: z.enum(["image/jpeg", "image/png", "image/webp", "image/avif"]),
+  width: z.coerce.number().int().min(1).max(20000),
+  height: z.coerce.number().int().min(1).max(20000),
+  altEn: z.string().trim().max(300).optional(),
+  altBn: z.string().trim().max(300).optional(),
+  position: z.coerce.number().int().min(0).max(999).default(0),
+});
+export type ProductMediaInput = z.infer<typeof productMediaInputSchema>;

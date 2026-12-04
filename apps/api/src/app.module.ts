@@ -2,6 +2,7 @@ import { Module } from "@nestjs/common";
 import { APP_FILTER, APP_GUARD } from "@nestjs/core";
 
 import { AuditModule } from "./audit/audit.module.js";
+import { CatalogModule } from "./catalog/catalog.module.js";
 import { AllExceptionsFilter } from "./common/all-exceptions.filter.js";
 import { RateLimitModule } from "./common/rate-limit/rate-limit.module.js";
 import { EnvModule } from "./config/env.provider.js";
@@ -20,6 +21,7 @@ import { PrismaModule } from "./prisma/prisma.module.js";
     PrismaModule,
     RateLimitModule,
     AuditModule,
+    CatalogModule,
     NotificationsModule,
     IdentityModule,
     OtpModule,

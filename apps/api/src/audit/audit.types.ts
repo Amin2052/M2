@@ -21,6 +21,21 @@ export const AUDIT_ACTIONS = {
   otpIssued: "otp.issued",
   otpVerified: "otp.verified",
   otpFailed: "otp.failed",
+  categoryCreated: "catalog.category.created",
+  categoryUpdated: "catalog.category.updated",
+  categoryStatusChanged: "catalog.category.status_changed",
+  categoryDeleted: "catalog.category.deleted",
+  brandCreated: "catalog.brand.created",
+  brandUpdated: "catalog.brand.updated",
+  brandStatusChanged: "catalog.brand.status_changed",
+  brandDeleted: "catalog.brand.deleted",
+  productCreated: "catalog.product.created",
+  productUpdated: "catalog.product.updated",
+  productStatusChanged: "catalog.product.status_changed",
+  productPublished: "catalog.product.published",
+  productDeleted: "catalog.product.deleted",
+  mediaAdded: "catalog.media.added",
+  mediaRemoved: "catalog.media.removed",
 } as const;
 
 export interface AuditEventInput {
