@@ -43,10 +43,23 @@ cd apps/api && npx prisma migrate deploy && cd ../..
 
 npm run dev:api          # API      → http://localhost:4000/api/v1/health
 npm run dev:storefront   # store    → http://localhost:3000
-npm run dev:admin        # admin    → http://localhost:3001  (unauthenticated until Phase 2)
+npm run dev:admin        # admin    → http://localhost:3001  (staff sign-in; seed a super admin via prisma/seed.ts)
 ```
 
 `DATABASE_URL` must be exported for Prisma commands; the CLI does not read `.env` automatically in Prisma 7.
+
+## Demo catalog
+
+The storefront can be reviewed before any real catalog exists. The seed writes three
+categories, one brand and three products, all labelled `(demo)` in their names. It refuses
+to run unless it is explicitly asked for, and never runs with `NODE_ENV=production`:
+
+```bash
+SEED_DEMO_CATALOG=yes npm run prisma:seed:demo -w @bd/api
+```
+
+Delete the demo rows from the admin catalog before launch; they are not real products,
+and their prices, names and descriptions are invented for layout review only.
 
 ## Checks
 

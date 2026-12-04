@@ -284,3 +284,5 @@ export const productMediaInputSchema = z.object({
   position: z.coerce.number().int().min(0).max(999).default(0),
 });
 export type ProductMediaInput = z.infer<typeof productMediaInputSchema>;
+
+export * from "./admin-product.js";

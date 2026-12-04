@@ -482,7 +482,14 @@ export class CatalogAdminService {
     code: string;
     status: CatalogStatus;
     brandId: string | null;
-    translations: { locale: Locale; name: string; slug: string; description: string }[];
+    translations: {
+      locale: Locale;
+      name: string;
+      slug: string;
+      description: string;
+      metaTitle: string | null;
+      metaDescription: string | null;
+    }[];
     categories: { categoryId: string; isPrimary: boolean }[];
     options: ProductOptionInput[];
     variants: (Omit<ProductVariantInput, "optionKeys"> & { id: string; optionKeys: string[] })[];
@@ -534,6 +541,8 @@ export class CatalogAdminService {
         name: translation.name,
         slug: translation.slug,
         description: translation.description,
+        metaTitle: translation.metaTitle,
+        metaDescription: translation.metaDescription,
       })),
       categories: row.categories.map((entry) => ({
         categoryId: entry.categoryId,

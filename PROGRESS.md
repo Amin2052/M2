@@ -72,7 +72,7 @@ build, secret scan and scope check all pass, and the migration DDL agrees with
 (ADR-019) and carried as a launch blocker; H3–H7 stay on the Phase 10 backlog.
 Verification ceiling is T1 — no PostgreSQL or Redis exists in this VM (B-2).
 
-## Phase 3, slice 1 — DONE (P3-01 … P3-07)
+## Phase 3, slice 1 — DONE (P3-01 … P3-09)
 
 - **Schema.** `0007_catalog` adds 16 tables: categories/translations, brands/translations,
   products/translations, product↔category links, options and option values with their
@@ -92,13 +92,22 @@ Verification ceiling is T1 — no PostgreSQL or Redis exists in this VM (B-2).
 - **Storefront**: `/[locale]` routes (home, category, product, search) with English and
   Bangla copy, real BDT formatting, breadcrumbs, empty and error states. `force-dynamic`
   so a build-time outage is never cached as content.
-- **Admin**: `/catalog` list with review/publish/unpublish actions and category publishing.
+- **Admin**: `/catalog` list with review/publish/unpublish actions and category publishing;
+  `/catalog/new` and `/catalog/[id]` product editor for the code, brand, categories, both
+  language fields, SEO fields, options with translated values and variants with option
+  selection. Taka input is converted to poisha by `buildProductPayload` in `@bd/validation`
+  (11 tests), which also returns every validation problem at once.
+- **Demo catalog (P3-09)**: `SEED_DEMO_CATALOG=yes npm run prisma:seed:demo -w @bd/api`
+  writes three categories, one brand and three products labelled `(demo)`, published with a
+  revision snapshot, and skips any product code that already exists. The guard refuses
+  without the flag, without `DATABASE_URL`, and always with `NODE_ENV=production`; the
+  refusal paths were executed. The data is validated against `productCreateSchema` in tests.
 
 Checks actually run: `format:check` pass, `lint` pass (0 warnings), `typecheck` pass across
-all seven workspaces, `test` pass (168 API + 6 worker + 12 validation = 186 tests, 29 of
-them catalog domain/mapper), `build` pass (API, worker, storefront and admin), `prisma
-validate` pass, and the schema now diffs to 30 tables, 55 indexes and 11 enums (14 + 16
-tables from `0001`–`0007`). `secret-scan` and `scope-check` pass.
+all seven workspaces, `test` pass (178 API + 6 worker + 23 validation = 207 tests; 29
+catalog domain/mapper, 10 demo-seed, 11 product-form mapping), `build` pass (API, worker,
+storefront and admin), `prisma validate` pass, and the schema diffs to 30 tables, 55 indexes
+and 11 enums (14 + 16 tables from `0001`–`0007`). `secret-scan` and `scope-check` pass.
 
 Not verified: no database, Redis or object storage in this VM, so no catalog query has
 run against real PostgreSQL and both apps were only built, not exercised against a live
@@ -106,11 +115,11 @@ API (B-2).
 
 ## Exact next action
 
-1. P3-08: admin product editor (translations, options, variants, media) against the
-   existing `/admin/catalog/products` API.
-2. P3-09: guarded demo-catalog seed so the storefront can be reviewed locally.
-3. Then the Phase 3 gate: run `scripts/verify-phase.sh 3`, write
-   `reviews/phase-3/gate-review.md`, and only then start Phase 4 (inventory).
+1. Run the **Phase 3 gate**: `scripts/verify-phase.sh 3`, then write
+   `reviews/phase-3/gate-review.md` with the real output and the open items (P3-10 OpenAPI
+   for the Phase 2 slice-3 routes, P3-11 media upload needs bucket credentials, B-2).
+2. Then Phase 4 (inventory): stock levels, append-only movements, reservations, atomic
+   adjustments, low-stock alerts and the variant reconciliation that ADR-020 defers.
 
 ## Context for the next session
 
