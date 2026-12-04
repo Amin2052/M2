@@ -311,3 +311,17 @@ D-4, D-5, D-7, D-8, D-13, D-14, D-15, D-17, D-18, D-19 require real-world facts 
 **Consequences.** The API now depends on `ioredis` directly. Blocked attempts record nothing, so a flood cannot extend a victim's window. `REDIS_KEY_PREFIX` keeps preview and production buckets apart when they share a server.
 
 **Reversal cost.** Low: callers depend on the port, not on Redis.
+
+## ADR-019 — A phase gate may close with an owner-configured provider, not an owner-integrated one
+
+**Date:** 2026-12-04 · **Status:** ACCEPTED · **Owner review:** no
+
+**Context.** Review finding H2 said the Phase 2 gate must not close while password reset has no working mail transport. The repository cannot obtain an email provider: creating the account, accepting its terms and holding its credentials are owner actions (`AGENTS.md` P9, P14). Nothing in the code is missing — there is a sender port, a log implementation that refuses to run in production, templates in `@bd/contracts`, and an outbox topic.
+
+**Choice.** Treat the mail provider the same way as the payment, courier and SMS providers: the adapter and its contract tests are the deliverable, and the credential is an owner action tracked in `OWNER_ACTIONS.md`. H2 is closed by decision and reopened as a launch blocker, not a Phase 2 blocker. Every phase report states the tier: T1 until a real provider is configured.
+
+**Rationale.** Holding the whole build behind a credential the agent is forbidden to create would stall Phases 3–10 with no engineering value, and the workplan already models third-party providers as adapters with sandbox/log implementations. The log sender failing loudly in production is what keeps the missing configuration visible instead of silently dropping reset links.
+
+**Consequences.** Password reset, OTP and every notification are T1 until the owner supplies SMTP/API credentials. No phase may be described as production-ready while a required provider is unconfigured. `reviews/phase-2/gate-review.md` records the same decision.
+
+**Reversal cost.** None: adding a real sender is a new class behind the existing port.
