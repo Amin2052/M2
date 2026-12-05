@@ -2,6 +2,7 @@
 
 export * from "./catalog.js";
 export * from "./identity.js";
+export * from "./inventory.js";
 export * from "./locale.js";
 export * from "./notifications.js";
 

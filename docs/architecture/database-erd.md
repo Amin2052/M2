@@ -189,3 +189,17 @@ so history cannot be rewritten by the application. `outbox_events` is claimed wi
 Database invariants beyond the Prisma schema: non-negative prices, a compare-at price
 never below the price, a positive weight, a category that is not its own parent, exactly
 one primary category per product, and one trigram index per translated name.
+
+## Phase 4 additions — inventory
+
+| Table                | Purpose                                    | Key columns                                                                                                                                         |
+| -------------------- | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `stock_levels`       | One stock pool per variant                 | `variant_id` (unique), `on_hand`, `reserved`, `low_stock_threshold`; CHECK `on_hand >= 0`, `reserved >= 0`, `reserved <= on_hand`                   |
+| `stock_movements`    | Append-only ledger of every `on_hand` move | `type`, `quantity_delta`, `on_hand_before/after`, `reserved_before/after`, `reason`, `reference`, `actor_id`; trigger rejects `UPDATE` and `DELETE` |
+| `stock_reservations` | Stock claimed while an order is open       | `variant_id`, `order_item_id`, `quantity`, `status`, `expires_at`, `resolved_at`; partial unique index keeps one `ACTIVE` row per order item        |
+
+`available = on_hand - reserved` is never stored: it is computed by the reader, so it cannot
+drift from the two counters. Reservations are a separate ledger from movements — a reservation
+changes only `reserved`, while shipping changes both counters and writes a `SALE` movement.
+The nightly reconciliation compares `on_hand` with the sum of `quantity_delta` and `reserved`
+with the sum of the `ACTIVE` reservation quantities.

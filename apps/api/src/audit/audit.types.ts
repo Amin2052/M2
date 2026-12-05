@@ -36,6 +36,10 @@ export const AUDIT_ACTIONS = {
   productDeleted: "catalog.product.deleted",
   mediaAdded: "catalog.media.added",
   mediaRemoved: "catalog.media.removed",
+  inventoryAdjusted: "inventory.stock.adjusted",
+  inventoryBulkUpdated: "inventory.stock.bulk_updated",
+  inventoryThresholdChanged: "inventory.stock.threshold_changed",
+  inventoryReservationReleased: "inventory.reservation.released",
 } as const;
 
 export interface AuditEventInput {

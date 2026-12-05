@@ -376,3 +376,39 @@ as partly unmet in `docs/requirements/acceptance-criteria.md`. Every phase repor
 state the verification tier.
 
 **Reversal cost.** Low: the carried items are additive and none has shipped behaviour to undo.
+
+## ADR-022 — Stock is one pool per variant, changed by conditional `UPDATE` and proved by a ledger
+
+**Date:** 2026-12-05 · **Status:** ACCEPTED · **Owner review:** no
+
+**Context.** Phase 4 has to make overselling impossible without row-level locking in
+application code, and has to be able to prove later what changed a balance and why. The
+workplan fixes one pool per variant and lists five movement types, but not how the read/write
+path is built.
+
+**Choice.**
+
+1. **Three tables, one authority each.** `stock_levels` holds `on_hand`, `reserved` and the
+   per-variant low-stock threshold; `stock_movements` is the append-only history of every
+   `on_hand` change; `stock_reservations` is the list of claims with a status and an expiry.
+   `available` is computed, never stored.
+2. **The invariant lives in the `UPDATE`.** A reservation is
+   `UPDATE stock_levels SET reserved = reserved + $q WHERE variant_id = $id AND on_hand - reserved >= $q`
+   and zero affected rows means "not available". No read-then-write check, so two
+   simultaneous requests cannot both pass. The same shape covers release, consumption and
+   adjustment, each with its own `WHERE`.
+3. **Database CHECKs as the last line.** `on_hand >= 0`, `reserved >= 0`, `reserved <= on_hand`,
+   a non-zero movement delta whose before/after values agree with it, and a positive
+   reservation quantity. A bug in the service fails loudly instead of corrupting the pool.
+4. **One `ACTIVE` reservation per order item**, enforced by a partial unique index. Shipping a
+   reservation changes status to `CONSUMED` and writes the `SALE` movement in the same
+   transaction; releasing or expiring it only returns `reserved`.
+5. **Movements are append-only in the database**, with the same trigger pattern as
+   `audit_events`. A ledger that can be edited proves nothing.
+
+**Consequences.** Every change to `on_hand` must go through `InventoryService`; direct Prisma
+writes to `stock_levels` would be caught by the nightly reconciliation but should not exist.
+Bulk CSV import applies rows one at a time and reports per-row failures rather than aborting
+the file, which is the behaviour an operator correcting 1000 rows needs.
+
+**Reversal cost.** Medium: the reservation model is what checkout assumes from Phase 5 onward.

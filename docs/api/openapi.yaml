@@ -507,6 +507,197 @@ paths:
       responses:
         "200": { description: Removed }
 
+  /api/v1/admin/inventory/stock:
+    get:
+      summary: List stock levels
+      description: One row per variant with on-hand, reserved, available and a low-stock status.
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - name: locale
+          in: query
+          schema: { type: string, enum: [en, bn], default: en }
+        - name: q
+          in: query
+          schema: { type: string }
+        - name: lowStockOnly
+          in: query
+          schema: { type: string, enum: ["true", "false"] }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 24 }
+        - name: cursor
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: A page of stock levels.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/StockLevel" }
+                  nextCursor: { type: string, nullable: true }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/v1/admin/inventory/stock/{variantId}:
+    get:
+      summary: Read one variant's stock
+      description: A variant that has never been stocked reports zeros instead of 404.
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - name: variantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: The stock level.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StockLevel" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/v1/admin/inventory/stock/{variantId}/adjust:
+    post:
+      summary: Adjust on-hand stock
+      description: |
+        Signed delta with a mandatory reason. Refused with 409 `BELOW_RESERVED` when the
+        result would be lower than the quantity reserved for open orders.
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - name: variantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [delta, reason]
+              properties:
+                delta: { type: integer, example: 24 }
+                reason: { type: string, example: "Supplier delivery" }
+                reference: { type: string }
+      responses:
+        "201":
+          description: The new balance.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  variantId: { type: string, format: uuid }
+                  onHand: { type: integer }
+                  reserved: { type: integer }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/v1/admin/inventory/stock/{variantId}/threshold:
+    patch:
+      summary: Set the low-stock threshold
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - name: variantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [lowStockThreshold]
+              properties:
+                lowStockThreshold: { type: integer, minimum: 0 }
+      responses:
+        "200":
+          description: The stored threshold.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/v1/admin/inventory/stock/bulk:
+    post:
+      summary: Bulk-set quantities from CSV
+      description: |
+        `sku,quantity` per line, header optional. Each row sets an absolute on-hand value.
+        Refused rows are returned individually so a mostly-valid file still imports.
+      security: [{ cookieAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [csv]
+              properties:
+                csv: { type: string, example: "sku,quantity\nBD-1,12" }
+      responses:
+        "201":
+          description: Per-row outcome.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  updated: { type: integer }
+                  failures:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        line: { type: integer }
+                        sku: { type: string }
+                        message: { type: string }
+  /api/v1/admin/inventory/movements:
+    get:
+      summary: Read the movement ledger
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - name: variantId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 30 }
+        - name: cursor
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: A page of movements, newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/StockMovement" }
+                  nextCursor: { type: string, nullable: true }
+  /api/v1/admin/inventory/reservations/{id}/release:
+    post:
+      summary: Release a stock reservation
+      description: Hands the reserved quantity back to availability. Used by support when an order is cancelled.
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note: { type: string }
+      responses:
+        "201":
+          description: The released reservation.
+        "409": { $ref: "#/components/responses/Conflict" }
+
 components:
   securitySchemes:
     staffSessionCookie:
@@ -517,6 +708,36 @@ components:
       type: http
       scheme: bearer
   schemas:
+    StockLevel:
+      type: object
+      properties:
+        variantId: { type: string, format: uuid }
+        sku: { type: string }
+        productId: { type: string, format: uuid, nullable: true }
+        productName: { type: string }
+        onHand: { type: integer }
+        reserved: { type: integer }
+        available: { type: integer }
+        lowStockThreshold: { type: integer }
+        status: { type: string, enum: [OUT_OF_STOCK, LOW_STOCK, IN_STOCK] }
+        updatedAt: { type: string, format: date-time }
+    StockMovement:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        variantId: { type: string, format: uuid }
+        sku: { type: string, nullable: true }
+        type:
+          type: string
+          enum: [ADMIN_ADJUSTMENT, SALE, RETURN_RESTOCK, CANCEL_RESTOCK, INITIAL_IMPORT]
+        quantityDelta: { type: integer }
+        onHandBefore: { type: integer }
+        onHandAfter: { type: integer }
+        reservedBefore: { type: integer }
+        reservedAfter: { type: integer }
+        reason: { type: string }
+        reference: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
     TwoFactorChallenge:
       type: object
       description: Issued instead of a session when a second factor is required.

@@ -130,10 +130,38 @@ three Phase 2 routes, P3-11 media upload (needs bucket credentials). Keyboard/re
 mobile Core Web Vitals are unverifiable without a browser. ADR-021 records why the phase is
 closed for sequencing with those carried.
 
+## Phase 4, slice 1 — DONE (P4-01 … P4-04, P4-09)
+
+- **Schema.** `0008_inventory` adds `stock_levels` (one pool per variant),
+  `stock_movements` (append-only ledger) and `stock_reservations` (claims with a
+  status and an expiry). CHECKs enforce `on_hand >= 0`, `reserved >= 0`,
+  `reserved <= on_hand`, a non-zero movement delta that agrees with its
+  before/after values, and a positive reservation quantity. A partial unique
+  index keeps one `ACTIVE` reservation per order item; a trigger refuses
+  `UPDATE`/`DELETE` on movements. Not applied locally (B-2).
+- **Atomicity.** Every balance change is one conditional `UPDATE` whose `WHERE`
+  carries the invariant, and zero affected rows becomes a 409. `InventoryService`
+  exposes `reserve`, `resolveReservation`, `consumeReservation`, `releaseExpired`
+  and `reconcile` so Phase 5's checkout reuses one implementation. 27 domain
+  tests cover reservation, release, consumption, adjustment, the CSV parser and
+  the reconciliation rule.
+- **Admin API.** `GET /admin/inventory/stock` (search, low-stock filter, cursor),
+  `GET /stock/:variantId` (zeros for a never-stocked variant), `POST /adjust`
+  (signed delta, mandatory reason, before/after audit), `PATCH /threshold`,
+  `POST /stock/bulk` (CSV with per-line failures, applied row by row),
+  `GET /movements` and `POST /reservations/:id/release`.
+- **Docs.** Inventory paths and the `StockLevel`/`StockMovement` schemas in
+  `docs/api/openapi.yaml`; Phase 4 tables and invariants in
+  `docs/architecture/database-erd.md`; ADR-022 records the conditional-`UPDATE`
+  model and why reservations are a separate ledger from movements.
+
+Still open in Phase 4: restock subscriptions and low-stock alerts (P4-05), the
+worker schedule for expiry and reconciliation (P4-06), inventory-aware variant
+reconciliation on product edits (P4-07), and the admin stock screens (P4-08).
+
 ## Exact next action
 
-1. Phase 4 (inventory) slice 1: `stock_levels`, `stock_movements`, `stock_reservations`
-   with the atomic reservation/adjustment rules from `WORKPLAN.md` §3, plus the
-   variant reconciliation ADR-020 defers.
-2. Then Phase 4 slice 2: CSV bulk update, low-stock alerts, restock subscriptions, expiry
-   and nightly reconciliation jobs, admin stock screens.
+1. Phase 4 slice 2: `restock_subscriptions` and low-stock alerts (P4-05), the worker
+   schedule for `releaseExpired`/`reconcile` (P4-06), inventory-aware variant reconciliation
+   on product edits (P4-07, the ADR-020 deferral), and the admin stock screens (P4-08).
+2. Then the Phase 4 gate.

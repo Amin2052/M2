@@ -286,3 +286,4 @@ export const productMediaInputSchema = z.object({
 export type ProductMediaInput = z.infer<typeof productMediaInputSchema>;
 
 export * from "./admin-product.js";
+export * from "./inventory.js";

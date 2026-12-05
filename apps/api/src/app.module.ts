@@ -7,6 +7,7 @@ import { AllExceptionsFilter } from "./common/all-exceptions.filter.js";
 import { RateLimitModule } from "./common/rate-limit/rate-limit.module.js";
 import { EnvModule } from "./config/env.provider.js";
 import { HealthModule } from "./health/health.module.js";
+import { InventoryModule } from "./inventory/inventory.module.js";
 import { NotificationsModule } from "./notifications/notifications.module.js";
 import { OtpModule } from "./otp/otp.module.js";
 import { SettingsModule } from "./settings/settings.module.js";
@@ -22,6 +23,7 @@ import { PrismaModule } from "./prisma/prisma.module.js";
     RateLimitModule,
     AuditModule,
     CatalogModule,
+    InventoryModule,
     NotificationsModule,
     IdentityModule,
     OtpModule,

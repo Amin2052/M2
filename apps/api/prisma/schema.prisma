@@ -574,9 +574,86 @@ model ProductVariant {
   product     Product              @relation(fields: [productId], references: [id], onDelete: Cascade)
   optionValues VariantOptionValue[]
   mediaLinks   ProductMediaVariantLink[]
+  stockLevel   StockLevel?
+  stockMovements StockMovement[]
+  stockReservations StockReservation[]
 
   @@index([productId, position])
   @@map("product_variants")
+}
+
+/// One stock pool per variant (workplan §3). `reserved` can never exceed
+/// `on_hand`, and `available = on_hand - reserved` is what checkout reads.
+enum StockMovementType {
+  ADMIN_ADJUSTMENT
+  SALE
+  RETURN_RESTOCK
+  CANCEL_RESTOCK
+  INITIAL_IMPORT
+}
+
+enum StockReservationStatus {
+  ACTIVE
+  RELEASED
+  CONSUMED
+  EXPIRED
+}
+
+model StockLevel {
+  id                String   @id @default(uuid()) @db.Uuid
+  variantId         String   @unique @map("variant_id") @db.Uuid
+  onHand            Int      @default(0) @map("on_hand")
+  reserved          Int      @default(0)
+  lowStockThreshold Int      @default(5) @map("low_stock_threshold")
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  variant ProductVariant @relation(fields: [variantId], references: [id], onDelete: Cascade)
+
+  @@map("stock_levels")
+}
+
+/// Append-only ledger: every change to `on_hand` writes one row, and the
+/// database refuses updates and deletes (see the `0008_inventory` trigger).
+model StockMovement {
+  id             String            @id @default(uuid()) @db.Uuid
+  variantId      String            @map("variant_id") @db.Uuid
+  type           StockMovementType
+  quantityDelta  Int               @map("quantity_delta")
+  onHandBefore   Int               @map("on_hand_before")
+  onHandAfter    Int               @map("on_hand_after")
+  reservedBefore Int               @map("reserved_before")
+  reservedAfter  Int               @map("reserved_after")
+  reason         String
+  reference      String?
+  actorId        String?           @map("actor_id") @db.Uuid
+  createdAt      DateTime          @default(now()) @map("created_at")
+
+  variant ProductVariant @relation(fields: [variantId], references: [id], onDelete: Cascade)
+
+  @@index([variantId, createdAt])
+  @@index([type, createdAt])
+  @@map("stock_movements")
+}
+
+/// Claims stock for an order item. At most one `ACTIVE` row per order item, and
+/// an expired row is released by the scheduled job, not by a read.
+model StockReservation {
+  id          String                 @id @default(uuid()) @db.Uuid
+  variantId   String                 @map("variant_id") @db.Uuid
+  orderItemId String?                @map("order_item_id") @db.Uuid
+  quantity    Int
+  status      StockReservationStatus @default(ACTIVE)
+  reference   String?
+  expiresAt   DateTime               @map("expires_at")
+  resolvedAt  DateTime?              @map("resolved_at")
+  createdAt   DateTime               @default(now()) @map("created_at")
+
+  variant ProductVariant @relation(fields: [variantId], references: [id], onDelete: Cascade)
+
+  @@index([variantId, status])
+  @@index([status, expiresAt])
+  @@map("stock_reservations")
 }
 
 model VariantOptionValue {
