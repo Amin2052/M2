@@ -347,3 +347,32 @@ D-4, D-5, D-7, D-8, D-13, D-14, D-15, D-17, D-18, D-19 require real-world facts 
 **Consequences.** Search uses `ILIKE` + trigram indexes on the translated name today; `SearchService` can swap in Meilisearch/Typesense later without changing the routes. Per-locale slugs close P2-11.
 
 **Reversal cost.** Medium for the storage decision (a data migration), low for the rest.
+
+## ADR-021 — Phase 3 closes for sequencing with five named carried items
+
+**Date:** 2026-12-05 · **Status:** ACCEPTED (provisional, owner may override) · **Owner review:** no
+
+**Context.** The Phase 3 gate passes every objective check, but AC-03 is not fully met.
+`sitemap.xml`/`robots.txt`/product JSON-LD do not exist (P3-13), there is no `SearchService`
+and no measured search spike (P3-14), and — the substantive gap — editing a `PUBLISHED`
+product goes live immediately instead of being submitted for approval while the published
+version stays live, which workplan §2 requires (P3-15). Two further criteria, keyboard/responsive
+and mobile Core Web Vitals, cannot be measured without a browser or data (B-2).
+
+**Choice.** Close the Phase 3 gate as PASS with those five items carried, record them as
+findings in `reviews/phase-3/gate-review.md`, and start Phase 4. Do not describe Phase 3 as
+finished, and do not let the carried items disappear into phase prose: they are tasks
+P3-10 … P3-15 in `TASKS.md` and must all close before the Phase 10 launch gate.
+
+**Rationale.** None of the five touches the inventory, cart, checkout or payment models, so
+sequencing them behind Phase 4 changes no schema and blocks no dependency. Holding the whole
+build until a browser, a database and a bucket credential exist would stall every later phase
+on the same B-2 blocker, which is exactly what ADR-019 refused for the mail provider. The
+alternative — claiming Phase 3 complete — would be a false claim, which P11 forbids.
+
+**Consequences.** P3-15 is a required behaviour, not a polish item; it is the first item of the
+Phase 3.5 backlog and must land before any catalog is operated by staff. AC-03 stays visible
+as partly unmet in `docs/requirements/acceptance-criteria.md`. Every phase report continues to
+state the verification tier.
+
+**Reversal cost.** Low: the carried items are additive and none has shipped behaviour to undo.

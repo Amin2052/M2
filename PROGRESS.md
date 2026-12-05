@@ -1,7 +1,7 @@
 # PROGRESS
 
-**Updated:** 2026-12-04
-**Current phase:** Phase 3 — catalog and storefront (schema, API, storefront and admin list done; product editor and demo seed open)
+**Updated:** 2026-12-05
+**Current phase:** Phase 4 — inventory (Phase 3 gate passed 2026-12-05 with five carried items)
 **Branch:** `freebuff/ad6722a2a2d49ef56b979b97`
 
 ## Phase 1 — DONE
@@ -113,67 +113,27 @@ Not verified: no database, Redis or object storage in this VM, so no catalog que
 run against real PostgreSQL and both apps were only built, not exercised against a live
 API (B-2).
 
+## Phase 3 gate — PASS (2026-12-05, `LIMITED-INDEPENDENCE`)
+
+`scripts/verify-phase.sh 3` passed all seven checks on a clean `npm ci`
+(`reviews/phase-3/verify-20261205T022632Z.log`): format, lint, typecheck, 207 tests
+(178 API / 6 worker / 23 validation), build of all four apps, secret scan and scope
+check. `prisma validate` passes and the schema diff still produces exactly the 30 tables,
+33 index statements and 11 enums the migrations create. Review:
+`reviews/phase-3/gate-review.md`.
+
+The gate is honest about what it does not cover. Five items are carried, not done:
+P3-15 significant-edit approval (the one required behaviour still missing — editing a
+published product currently goes live without review), P3-13 sitemap/robots/JSON-LD,
+P3-14 `SearchService` and a measured search spike (needs a database), P3-10 OpenAPI for the
+three Phase 2 routes, P3-11 media upload (needs bucket credentials). Keyboard/responsive and
+mobile Core Web Vitals are unverifiable without a browser. ADR-021 records why the phase is
+closed for sequencing with those carried.
+
 ## Exact next action
 
-1. Run the **Phase 3 gate**: `scripts/verify-phase.sh 3`, then write
-   `reviews/phase-3/gate-review.md` with the real output and the open items (P3-10 OpenAPI
-   for the Phase 2 slice-3 routes, P3-11 media upload needs bucket credentials, B-2).
-2. Then Phase 4 (inventory): stock levels, append-only movements, reservations, atomic
-   adjustments, low-stock alerts and the variant reconciliation that ADR-020 defers.
-
-## Context for the next session
-
-Read `AGENTS.md`, `WORKPLAN.md` sections 5.1 and 9.1–9.5, `DECISIONS.md`
-(ADR-009…013), `TASKS.md`, this file, `git log`, and both
-`reviews/phase-2/` reports before changing code. `WORKPLAN.md` is a condensed
-restatement until the verbatim `CM2.md` is committed (B-1).
-
-## Phase 2, slice 3 — DONE (P2-03, P2-06, P2-07, P2-08, P2-09, P2-10; P2-11 partial)
-
-Written first without running anything, then verified on 2026-12-04. Results:
-`format:check` pass, `lint` pass (0 warnings), `typecheck` pass across all seven
-workspaces, `test` pass (14 files / 139 tests in the API, 6 in the worker, 12 in
-`@bd/validation`, 157 total), `build` pass (API, worker, storefront, admin).
-`prisma validate` passes, and `prisma migrate diff --from-empty --to-schema`
-matches the hand-written `0001`–`0006`: every table, enum, column and index name
-agrees (14 tables, 29 indexes). Read `reviews/phase-2/slice-3-review.md` for the
-findings; H1 is closed, H2–H7 remain open and documented.
-
-First-pass defects found and fixed by running the checks: two admin type errors
-(`/auth/me` returns a session without `sessionId`; the login outcome has no
-discriminator field), a wrong 4+7 digit group in `formatBdPhone`, a `maskPhone`
-test that miscounted the hidden digits, and a Redis reply read as an array.
-
-- **Audit (P2-06).** `0004_audit` creates `audit_events` with a `BEFORE UPDATE OR DELETE`
-  trigger that raises, so the log is append-only in the database. `AuditService` redacts
-  credential-shaped keys, never throws into the caller's path, and backs
-  `GET /api/v1/audit-events` (`audit.view`, keyset pagination). Emitters: sign-in success
-  and rejection, lockout, 2FA enabled/disabled and second-factor success, password reset
-  requested/completed, settings changes, OTP issued/verified/rejected.
-- **Password reset (P2-03).** `POST /auth/password-reset/request` answers 202 for every
-  identifier and emails a single-use link (30 min, only the SHA-256 digest stored, one live
-  link per employee). `POST /auth/password-reset/confirm` stores the new Argon2id hash,
-  burns the token, invalidates the rest and revokes every session.
-- **Settings (P2-07).** `0005`-free; the Phase 1 `settings` table now has a typed registry
-  (`store.*`, `orders.*`, `inventory.*`, `security.*`, `notifications.*`) with per-key Zod
-  validation, `UNKNOWN_SETTING` rejection and before/after audit.
-- **Notifications and OTP (P2-08).** `outbox_events` is written by the API and
-  relayed by the worker. `otp_challenges` stores Argon2id digests, throttles per phone and
-  IP, and enforces a global daily SMS cap. No HTTP OTP route is exposed yet; the service is
-  for checkout, wishlist and returns. Sign-in, password-reset and OTP limits now share
-  the Redis sliding window described in ADR-018, with a process-local fallback when
-  `REDIS_URL` is unset or Redis errors.
-- **Worker (P2-09).** `apps/worker` now owns the relay and delivery: `FOR UPDATE SKIP
-LOCKED` claiming, one BullMQ job per attempt, exponential `available_at`, `DEAD` after
-  eight attempts, stale-lock recovery, and payload clearing once delivered. Without
-  `REDIS_URL` the relay stays idle and says so at startup.
-- **Admin (P2-10).** Shell with permission-filtered navigation, sign-in with the challenge
-  step, the mandatory 2FA enrolment screen (setup key, confirmation, one-time recovery
-  codes), password reset, generated settings form and the audit table.
-- **Locale (P2-11, partial).** `@bd/contracts` gains `locale.ts` (BDT from integer poisha,
-  Bangla digits, `Asia/Dhaka` dates, +880 phone normalisation) and `notifications.ts`
-  (shared copy). Per-locale storefront slugs wait for the catalog.
-- **Migrations `0004`–`0006`** were written by hand and have now been diffed against
-  `prisma migrate diff --from-empty --to-schema prisma/schema.prisma --script`: no
-  missing or extra table, enum, column or index. They have still never been applied to
-  a real database from this VM (B-2).
+1. Phase 4 (inventory) slice 1: `stock_levels`, `stock_movements`, `stock_reservations`
+   with the atomic reservation/adjustment rules from `WORKPLAN.md` §3, plus the
+   variant reconciliation ADR-020 defers.
+2. Then Phase 4 slice 2: CSV bulk update, low-stock alerts, restock subscriptions, expiry
+   and nightly reconciliation jobs, admin stock screens.

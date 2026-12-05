@@ -51,11 +51,11 @@ Verified against a real authenticator algorithm, not a mock: RFC 6238 vectors in
 | P2-10 | Admin shell, navigation, shared UI components                        | P2-02      | DONE (unit-level): login → challenge → code, enrolment screen, settings and audit pages, permission-filtered nav                                 |
 | P2-11 | Locale infrastructure (en/bn, `Intl`, per-locale slugs, +880 input)  | DONE       | `@bd/contracts` formatting + per-locale slugs on `categories`/`brands`/`products` (`0007_catalog`, ADR-020); storefront routes under `/[locale]` |
 
-## Phase 3 — Catalog and storefront — IN PROGRESS
+## Phase 3 — Catalog and storefront — GATE PASSED 2026-12-05 (five items carried)
 
-Gate evidence so far: `prisma validate` passes, `0007_catalog` matches
-`prisma migrate diff --from-empty --to-schema` (16 tables, 22 foreign keys plus the
-handwritten invariants), 29 catalog domain/mapper tests pass, and both Next apps build.
+Gate evidence: `reviews/phase-3/gate-review.md` and
+`reviews/phase-3/verify-20261205T022632Z.log` — seven of seven checks pass, 207 tests,
+schema diff equals `0001`–`0007` (30 tables, 11 enums), scope check passes.
 
 | ID    | Task                                                                                  | Status | Evidence                                                                                       |
 | ----- | ------------------------------------------------------------------------------------- | ------ | ---------------------------------------------------------------------------------------------- |
@@ -66,9 +66,31 @@ handwritten invariants), 29 catalog domain/mapper tests pass, and both Next apps
 | P3-05 | Shared catalog contracts and Zod input validation                                     | DONE   | `packages/contracts/src/catalog.ts`, `packages/validation/src/index.ts`                        |
 | P3-06 | Storefront: home, category, product detail, search, bilingual routing and states      | DONE   | `apps/storefront/app/(site)/[locale]/**`; builds; live rendering not verified (no API/DB here) |
 | P3-07 | Admin catalog list with review/publish actions                                        | DONE   | `apps/admin/app/(admin)/catalog/page.tsx`, nav entry; builds; not exercised against a database |
-| P3-08 | Admin product editor (create/edit form for translations, options, variants, media)    | TODO   | API is ready; the panel still needs the form                                                   |
-| P3-09 | Seed demo catalog (clearly labelled) for local storefront review                      | TODO   | Needs a guarded script so demo data can never reach production                                 |
-| P3-10 | OpenAPI for the remaining Phase 2 endpoints (settings, audit, reset)                  | TODO   | Catalog paths are documented; the Phase 2 slice-3 routes are still missing                     |
+| P3-08 | Admin product editor (create/edit form for translations, options, variants)           | DONE   | `apps/admin/components/product-form.tsx`, `/catalog/new`, `/catalog/[id]`; 11 mapping tests    |
+| P3-09 | Seed demo catalog (clearly labelled) for local storefront review                      | DONE   | `prisma:seed:demo` + guard; both refusal paths executed; 10 tests                              |
+
+### Carried from the Phase 3 gate (must close before the Phase 10 launch gate)
+
+| ID    | Task                                                             | Status  | Why it is open                                                                           |
+| ----- | ---------------------------------------------------------------- | ------- | ---------------------------------------------------------------------------------------- |
+| P3-15 | Significant-edit approval while the published version stays live | TODO    | Required by workplan §2; today an edit to a published product goes live immediately (H1) |
+| P3-13 | `sitemap.xml`, `robots.txt`, product JSON-LD                     | TODO    | Technical-SEO half of Phase 3 never reached (M1)                                         |
+| P3-14 | `SearchService` extraction and a measured search spike           | TODO    | Needs PostgreSQL and a realistic row count (M2, B-2)                                     |
+| P3-10 | OpenAPI for settings, audit and password-reset routes            | TODO    | Catalog paths are documented; these three are not (M3)                                   |
+| P3-11 | Media upload to object storage                                   | BLOCKED | Needs bucket credentials the owner has not supplied (M4, P9)                             |
+| P3-12 | Cookie centre                                                    | TODO    | Scheduled with the Phase 9 consent work                                                  |
+
+## Phase 4 — Inventory — IN PROGRESS
+
+| ID    | Task                                                               | Status | Evidence |
+| ----- | ------------------------------------------------------------------ | ------ | -------- |
+| P4-01 | `stock_levels` / `stock_movements` / `stock_reservations` + `0008` | TODO   |          |
+| P4-02 | Atomic reserve/release/deduct with `on_hand >= reserved >= 0`      | TODO   |          |
+| P4-03 | Admin adjustment with reason, before/after values and audit        | TODO   |          |
+| P4-04 | CSV bulk quantity update                                           | TODO   |          |
+| P4-05 | Low-stock thresholds and restock subscriptions                     | TODO   |          |
+| P4-06 | Expiry and nightly reconciliation jobs                             | TODO   |          |
+| P4-07 | Variant reconciliation for edits (ADR-020 deferral)                | TODO   |          |
 
 ## Cross-phase backlog
 
