@@ -2,6 +2,7 @@ import { Queue, type Worker } from "bullmq";
 import { Pool } from "pg";
 
 import { loadEnv, parseRedisUrl } from "./config.js";
+import { InventoryRepository, InventoryScheduler } from "./inventory.jobs.js";
 import {
   NOTIFICATION_QUEUE,
   createNotificationWorker,
@@ -18,6 +19,17 @@ runtime.start();
 
 const pool = new Pool({ connectionString: env.DATABASE_URL, max: 5 });
 const outbox = new OutboxRepository(pool, env.OUTBOX_MAX_ATTEMPTS);
+
+// Reservation expiry and the stock reconciliation run whenever the database is
+// reachable; they do not depend on Redis or the queue.
+const inventoryRepository = new InventoryRepository(pool);
+const inventoryScheduler = new InventoryScheduler({
+  releaseExpired: () => inventoryRepository.releaseExpired(),
+  reconcile: () => inventoryRepository.reconcile(),
+  expiryIntervalMs: env.INVENTORY_EXPIRY_INTERVAL_MS,
+  reconcileIntervalMs: env.INVENTORY_RECONCILE_INTERVAL_MS,
+});
+inventoryScheduler.start();
 
 const allowLogTransport = env.NODE_ENV !== "production";
 const senders = {
@@ -88,6 +100,7 @@ if (env.REDIS_URL) {
 const shutdown = (signal: NodeJS.Signals): void => {
   void (async () => {
     if (staleTimer) clearInterval(staleTimer);
+    await inventoryScheduler.stop();
     await relay?.stop();
     await worker?.close();
     await queue?.close();

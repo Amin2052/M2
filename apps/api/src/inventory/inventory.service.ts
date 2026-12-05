@@ -17,6 +17,7 @@ import { AUDIT_ACTIONS } from "../audit/audit.types.js";
 import { AuditService } from "../audit/audit.service.js";
 import type { Prisma } from "../generated/prisma/client.js";
 import { PrismaService } from "../prisma/prisma.service.js";
+import { InventoryAlertsService } from "./inventory-alerts.service.js";
 import {
   available,
   parseStockCsv,
@@ -36,6 +37,11 @@ import { decodeAdminCursor, encodeAdminCursor } from "../catalog/catalog.admin.s
 interface BalanceRow {
   on_hand: number;
   reserved: number;
+}
+
+/** A balance row that also carries the threshold alerts compare against. */
+interface LevelBalanceRow extends BalanceRow {
+  low_stock_threshold: number;
 }
 
 interface LevelRow {
@@ -80,6 +86,7 @@ export class InventoryService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly alerts: InventoryAlertsService,
   ) {}
 
   // --- Reads ----------------------------------------------------------------
@@ -226,13 +233,13 @@ export class InventoryService {
     const outcome = await this.prisma.$transaction(async (tx) => {
       await this.ensureLevel(tx, variantId);
 
-      const rows = await tx.$queryRaw<BalanceRow[]>`
+      const rows = await tx.$queryRaw<LevelBalanceRow[]>`
         UPDATE stock_levels
            SET on_hand = on_hand + ${input.delta}, updated_at = now()
          WHERE variant_id = ${variantId}::uuid
            AND on_hand + ${input.delta} >= reserved
            AND on_hand + ${input.delta} >= 0
-        RETURNING on_hand, reserved
+        RETURNING on_hand, reserved, low_stock_threshold
       `;
       const after = rows[0];
       if (!after) return null;
@@ -274,6 +281,14 @@ export class InventoryService {
       after: { onHand: outcome.after.on_hand, reserved: outcome.after.reserved },
       metadata: { variantId, reference: input.reference ?? null, movementId: outcome.movementId },
     });
+
+    // After the commit: a failed alert or message must not undo the adjustment.
+    await this.alerts.afterChange(
+      variantId,
+      outcome.before,
+      { onHand: outcome.after.on_hand, reserved: outcome.after.reserved },
+      outcome.after.low_stock_threshold,
+    );
 
     return {
       variantId,
@@ -435,7 +450,7 @@ export class InventoryService {
     id: string,
     reference?: string,
   ): Promise<{ id: string; variantId: string; quantity: number }> {
-    return this.prisma.$transaction(async (tx) => {
+    const result = await this.prisma.$transaction(async (tx) => {
       const rows = await tx.$queryRaw<ReservationRow[]>`
         UPDATE stock_reservations
            SET status = 'CONSUMED', resolved_at = now()
@@ -450,7 +465,7 @@ export class InventoryService {
         );
       }
 
-      const levelRows = await tx.$queryRaw<BalanceRow[]>`
+      const levelRows = await tx.$queryRaw<LevelBalanceRow[]>`
         UPDATE stock_levels
            SET on_hand = on_hand - ${reservation.quantity},
                reserved = reserved - ${reservation.quantity},
@@ -458,7 +473,7 @@ export class InventoryService {
          WHERE variant_id = ${reservation.variant_id}::uuid
            AND on_hand >= ${reservation.quantity}
            AND reserved >= ${reservation.quantity}
-        RETURNING on_hand, reserved
+        RETURNING on_hand, reserved, low_stock_threshold
       `;
       const after = levelRows[0];
       if (!after) {
@@ -487,8 +502,25 @@ export class InventoryService {
         id: reservation.id,
         variantId: reservation.variant_id,
         quantity: reservation.quantity,
+        transition: {
+          before: {
+            onHand: after.on_hand + reservation.quantity,
+            reserved: after.reserved + reservation.quantity,
+          },
+          after: { onHand: after.on_hand, reserved: after.reserved },
+          threshold: after.low_stock_threshold,
+        },
       };
     });
+
+    await this.alerts.afterChange(
+      result.variantId,
+      result.transition.before,
+      result.transition.after,
+      result.transition.threshold,
+    );
+
+    return { id: result.id, variantId: result.variantId, quantity: result.quantity };
   }
 
   /** Scheduled job: hand back stock for reservations whose order never completed. */
@@ -614,10 +646,11 @@ export class InventoryService {
     });
     if (!variant) throw inventoryNotFound(`Variant ${sku}`);
 
-    await this.prisma.$transaction(async (tx) => {
+    const transition = await this.prisma.$transaction(async (tx) => {
       await this.ensureLevel(tx, variant.id);
-      const currentRows = await tx.$queryRaw<BalanceRow[]>`
-        SELECT on_hand, reserved FROM stock_levels WHERE variant_id = ${variant.id}::uuid
+      const currentRows = await tx.$queryRaw<LevelBalanceRow[]>`
+        SELECT on_hand, reserved, low_stock_threshold
+          FROM stock_levels WHERE variant_id = ${variant.id}::uuid
       `;
       const current = currentRows[0];
       if (!current) throw inventoryNotFound("Stock level");
@@ -626,7 +659,7 @@ export class InventoryService {
       if (!plan.ok) throw invalidStockInput(plan.problem.message, "csv");
 
       const delta = target - current.on_hand;
-      if (delta === 0) return;
+      if (delta === 0) return null;
 
       const rows = await tx.$queryRaw<BalanceRow[]>`
         UPDATE stock_levels
@@ -652,7 +685,22 @@ export class InventoryService {
           actorId: actor.employeeId,
         },
       });
+
+      return {
+        before: { onHand: current.on_hand, reserved: current.reserved },
+        after: { onHand: after.on_hand, reserved: after.reserved },
+        threshold: current.low_stock_threshold,
+      };
     });
+
+    if (transition) {
+      await this.alerts.afterChange(
+        variant.id,
+        transition.before,
+        transition.after,
+        transition.threshold,
+      );
+    }
   }
 
   private toSummary(row: LevelRow): StockLevelSummary {

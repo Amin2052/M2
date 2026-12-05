@@ -473,9 +473,17 @@ paths:
     patch:
       summary: Update a product
       security: [{ staffSessionCookie: [] }]
-      description: Requires catalog.edit. Options and variants are replaced together.
+      description: |
+        Requires catalog.edit. Options and variants are replaced together, and
+        variants are reconciled by SKU so a price edit keeps the variant's stock.
+
+        Editing a **published** product does not change the live rows: the payload
+        is stored as a `PENDING` change request and the response carries
+        `applied: false` with its `changeRequestId` (ADR-023). A publisher approves
+        it at `/admin/catalog/change-requests/{id}/approve`. Drafts and products in
+        review are updated immediately (`applied: true`).
       responses:
-        "200": { description: Updated }
+        "200": { description: "`ProductUpdateResult`: applied or queued for approval" }
         "409":
           $ref: "#/components/responses/Conflict"
     delete:
@@ -675,6 +683,139 @@ paths:
                     type: array
                     items: { $ref: "#/components/schemas/StockMovement" }
                   nextCursor: { type: string, nullable: true }
+  /api/v1/admin/catalog/change-requests:
+    get:
+      summary: List significant-edit requests
+      security: [{ staffSessionCookie: [] }]
+      description: Requires catalog.view. Newest first; filter by status.
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [PENDING, APPROVED, REJECTED]
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 30 }
+        - name: cursor
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: A page of change requests.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/ProductChangeRequest" }
+                  nextCursor: { type: string, nullable: true }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /api/v1/admin/catalog/change-requests/{id}/approve:
+    post:
+      summary: Approve a queued change and make it live
+      security: [{ staffSessionCookie: [] }]
+      description: |
+        Requires catalog.publish. Re-validates the stored payload against today's
+        catalog, applies it, writes a revision snapshot and marks the request
+        APPROVED in one transaction. A request that is no longer PENDING answers
+        409 `REQUEST_NOT_PENDING`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note: { type: string, maxLength: 500 }
+      responses:
+        "201": { description: '`{ id, status: "APPROVED" }`' }
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/admin/catalog/change-requests/{id}/reject:
+    post:
+      summary: Reject a queued change, leaving the live product untouched
+      security: [{ staffSessionCookie: [] }]
+      description: Requires catalog.publish. A reason is mandatory so the editor knows what to change.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [note]
+              properties:
+                note: { type: string, minLength: 3, maxLength: 500 }
+      responses:
+        "201": { description: '`{ id, status: "REJECTED" }`' }
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/catalog/variants/{variantId}/restock-subscriptions:
+    post:
+      summary: Ask to be emailed when a variant is back in stock
+      description: |
+        Public; there are no customer accounts. Accepts only an email address and a
+        locale. Subscribing twice is idempotent, and a variant that is already in
+        stock answers 409 `ALREADY_IN_STOCK`.
+      parameters:
+        - name: variantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string, format: email, maxLength: 254 }
+                locale: { type: string, enum: [en, bn], default: en }
+      responses:
+        "201": { description: "`{ id, status }`" }
+        "400":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/admin/inventory/restock-subscriptions:
+    get:
+      summary: Who is waiting for which variant
+      security: [{ staffSessionCookie: [] }]
+      description: Requires inventory.view.
+      parameters:
+        - name: variantId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        "200":
+          description: Subscriptions, newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/RestockSubscription" }
   /api/v1/admin/inventory/reservations/{id}/release:
     post:
       summary: Release a stock reservation
@@ -1022,6 +1163,39 @@ components:
               items:
                 $ref: "#/components/schemas/MediaAsset"
             updatedAt: { type: string, format: date-time }
+    ProductChangeRequest:
+      type: object
+      required: [id, productId, productCode, status, summary, changedFields, requestedAt]
+      properties:
+        id: { type: string, format: uuid }
+        productId: { type: string, format: uuid }
+        productCode: { type: string }
+        productName: { type: string }
+        status: { type: string, enum: [PENDING, APPROVED, REJECTED] }
+        summary: { type: string }
+        changedFields:
+          type: array
+          items: { type: string }
+        note: { type: string, nullable: true }
+        requestedById: { type: string, nullable: true }
+        requestedByCode: { type: string, nullable: true }
+        requestedAt: { type: string, format: date-time }
+        reviewedById: { type: string, nullable: true }
+        reviewedByCode: { type: string, nullable: true }
+        reviewedAt: { type: string, format: date-time, nullable: true }
+        reviewNote: { type: string, nullable: true }
+    RestockSubscription:
+      type: object
+      required: [id, variantId, sku, email, locale, status, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        variantId: { type: string, format: uuid }
+        sku: { type: string }
+        email: { type: string }
+        locale: { type: string, enum: [en, bn] }
+        status: { type: string, enum: [ACTIVE, NOTIFIED, CANCELLED] }
+        createdAt: { type: string, format: date-time }
+        notifiedAt: { type: string, format: date-time, nullable: true }
     parameters:
       Locale:
         name: locale

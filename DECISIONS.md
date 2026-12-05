@@ -412,3 +412,75 @@ Bulk CSV import applies rows one at a time and reports per-row failures rather t
 the file, which is the behaviour an operator correcting 1000 rows needs.
 
 **Reversal cost.** Medium: the reservation model is what checkout assumes from Phase 5 onward.
+
+---
+
+## ADR-023 — Significant edits to a published product queue for approval
+
+**Date:** 2026-12-05 · **Status:** AUTO-DECIDED (provisional) · **Owner review:** no
+
+**Context.** `WORKPLAN.md` §2 requires a review step before customer-facing changes reach the live
+storefront. Until now `PATCH /admin/catalog/products/:id` applied every field immediately, so an
+editor could change a price or the product text on a published page with no second pair of eyes
+(the H1 finding in `reviews/phase-3/gate-review.md`, task P3-15).
+
+**Options.** (a) A separate draft copy of every catalog table, promoted on approval. (b) A
+change-request queue that stores the validated update payload and applies it on approval. (c)
+Version snapshots only, with a manual revert after the fact.
+
+**Choice.** (b). `product_change_requests` holds the validated `ProductUpdateInput` as `jsonb`, the
+changed field names, a human summary, the requester and the review outcome. Only one `PENDING`
+request per product is allowed (partial unique index), so two editors cannot overwrite each other's
+queue entry. Approval re-validates the payload against the catalog of that day, applies it and writes
+the next `product_revisions` snapshot in one transaction. Rejection requires a note and leaves the
+live rows untouched.
+
+**Why not (a).** A parallel draft table set would duplicate sixteen tables, and every reader — public
+API, admin, search, sitemap — would have to choose between "live" and "draft" correctly. The payload
+queue has exactly one reader path and no schema duplication.
+
+**Why not (c).** A revert restores data but not the review: the storefront would still show the
+unapproved price for the minutes or hours before someone notices.
+
+**Scope of "significant".** Every field `productUpdateSchema` exposes — text/SEO, variants and
+prices, options, categories, brand — is significant, because all of it is customer-facing. Drafts,
+products in review and archived products still update immediately: nobody can see them. A new
+update field must be classified in `SIGNIFICANT_EDIT_FIELDS` before it can reach a published page.
+
+**Consequences.** The admin editor reports `applied: false` and the UI says the change is pending.
+There is no field-level diff view yet (the reviewer sees the field list and the summary). Deleting a
+published product is still immediate and audited; deletion is a catalogue-wide action rather than an
+edit, and a future "request deletion" flow would use the same table.
+
+**Reversal cost.** Medium: the queue is the write path for published products from here on.
+
+---
+
+## ADR-024 — Inventory maintenance in the worker; restock mail through the outbox
+
+**Date:** 2026-12-05 · **Status:** AUTO-DECIDED (provisional) · **Owner review:** no
+
+**Context.** P4-06 needs reservation expiry and a period reconciliation to run without a human, and
+P4-05 needs a customer-facing "back in stock" message. Two constraints decide the shape: the worker is
+a separate deployable, and the API must never block a request on a mail provider.
+
+**Options.** (a) A cron container calling HTTP endpoints on the API. (b) Timers inside the worker
+using its own `pg` pool. (c) A BullMQ repeatable job, which needs Redis.
+
+**Choice.** (b), with (c) available later. `InventoryScheduler` runs `releaseExpired` every 60 s and
+`reconcile` every 6 h (`INVENTORY_EXPIRY_INTERVAL_MS`, `INVENTORY_RECONCILE_INTERVAL_MS`). Each pass
+is guarded so a slow reconciliation cannot pile up behind itself, and a failing pass is logged
+without stopping the timer. Expiry claims rows with `FOR UPDATE SKIP LOCKED` and returns the reserved
+quantity to `stock_levels` in the same transaction.
+
+**Restock mail.** A stock change that makes a variant sellable again writes one outbox row per
+`ACTIVE` subscription and marks those rows `NOTIFIED`; the existing worker relay and BullMQ processor
+deliver them. If the outbox write fails, the subscriptions stay `ACTIVE` and the next restock retries,
+which is the failure mode we want.
+
+**Consequences.** Expiry runs without Redis, and reconciliation results are logs only (no alerting
+provider is configured — that is an owner action). Expiry in the worker does not itself email
+subscribers, because it only ever frees reserved stock rather than adding new stock; a real restock
+(adjustment or CSV import) does.
+
+**Reversal cost.** Low: the jobs are one class with two methods and no queue contract.

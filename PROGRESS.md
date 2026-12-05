@@ -1,7 +1,7 @@
 # PROGRESS
 
 **Updated:** 2026-12-05
-**Current phase:** Phase 4 — inventory (Phase 3 gate passed 2026-12-05 with five carried items)
+**Current phase:** Phase 4 — inventory, slice 2 done (Phase 3 gate passed 2026-12-05; P3-15 now closed)
 **Branch:** `freebuff/ad6722a2a2d49ef56b979b97`
 
 ## Phase 1 — DONE
@@ -159,9 +159,51 @@ Still open in Phase 4: restock subscriptions and low-stock alerts (P4-05), the
 worker schedule for expiry and reconciliation (P4-06), inventory-aware variant
 reconciliation on product edits (P4-07), and the admin stock screens (P4-08).
 
+## P3-15 — significant-edit approvals — DONE (2026-12-05)
+
+- **Schema.** `0009_product_change_requests` adds `product_change_requests` with the
+  validated payload, the changed field names, the requester and the review outcome. A
+  partial unique index allows one `PENDING` request per product.
+- **Rule.** Editing a `PUBLISHED` product queues the update instead of applying it; drafts,
+  in-review and archived products still update in place. Every field in
+  `productUpdateSchema` counts as significant (`product-approval.domain.ts`, 11 tests).
+- **Service and endpoints.** `PUT`-style `PATCH /admin/catalog/products/:id` now returns
+  `ProductUpdateResult` (`applied` + `changeRequestId`). `GET
+/admin/catalog/change-requests` lists the queue; `POST .../:id/approve` re-validates the
+  payload, applies it and writes a revision in one transaction; `POST .../:id/reject`
+  requires a reason. Both are `catalog.publish`.
+- **Admin UI.** `/catalog/change-requests` with status filters, approve/reject with a
+  required rejection note, and a nav entry visible only to publishers. The product editor
+  reports `applied: false` instead of leaving the page as if it had saved.
+- **ADR-023** records why a payload queue was chosen over parallel draft tables or revert-only.
+
+## Phase 4, slice 2 — DONE (P4-05, P4-06, P4-07)
+
+- **Restock subscriptions.** `0010_restock_subscriptions` plus
+  `POST /catalog/variants/:variantId/restock-subscriptions` (public, email + locale only,
+  idempotent, `ALREADY_IN_STOCK` when it is buyable now) and a staff list at
+  `GET /admin/inventory/restock-subscriptions`.
+- **Alerts.** `InventoryAlertsService` runs after a committed stock change: a crossing into
+  low/out-of-stock writes a SYSTEM audit event (`inventory.stock.low`), and a variant that
+  becomes sellable again queues one `restock_available` email per active subscriber and
+  marks them `NOTIFIED`.
+- **Worker schedule.** `InventoryScheduler` expires reservations every 60 s and reconciles
+  `on_hand` against the movement ledger every 6 h, using the worker's own `pg` pool, with
+  one pass of each kind at a time; no Redis required (ADR-024).
+- **Variant reconciliation (P4-07).** Editing a product now matches variants by SKU instead
+  of deleting and recreating them, so the stock level, movement history and reservations
+  survive a price or option edit. Removing a variant that still holds stock is refused with
+  `VARIANT_IN_STOCK`; a SKU owned by another product is refused with `SKU_TAKEN`.
+
+Checks actually run for this slice: `prisma validate` pass; schema diff vs `0001`–`0010`
+35 tables / 15 enums / 64 index statements; `typecheck` pass across all workspaces; `test`
+pass (229 API + 11 worker + 31 validation = 271 tests); `lint`, `format:check`, `build`,
+`secret-scan` and `scope-check` pass. Nothing that touches PostgreSQL was executed locally
+(B-2): no migration was applied, so the change-request transaction, the worker SQL and the
+restock notification path are verified by unit tests and review only (T1).
+
 ## Exact next action
 
-1. Phase 4 slice 2: `restock_subscriptions` and low-stock alerts (P4-05), the worker
-   schedule for `releaseExpired`/`reconcile` (P4-06), inventory-aware variant reconciliation
-   on product edits (P4-07, the ADR-020 deferral), and the admin stock screens (P4-08).
-2. Then the Phase 4 gate.
+1. P4-08: admin stock screens (list with low-stock filter, adjust with reason, movement
+   history, CSV import) against the existing `/admin/inventory/**` API.
+2. Then the Phase 4 gate: `scripts/verify-phase.sh 4` and `reviews/phase-4/gate-review.md`.

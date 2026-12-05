@@ -11,6 +11,7 @@ export const NOTIFICATION_TEMPLATES = {
   otpCode: "otp_code",
   staffPasswordReset: "staff_password_reset",
   staffPasswordChanged: "staff_password_changed",
+  restockAvailable: "restock_available",
 } as const;
 
 export type NotificationTemplate =
@@ -85,6 +86,28 @@ const RENDERERS: Record<NotificationTemplate, Renderer> = {
       data.changedAt ?? "just now"
     }. If this was not you, contact a Super Admin immediately.`,
   }),
+
+  // Sent only to people who asked to be told about this one variant. No price is
+  // included: a price can change between the request and the restock, and the
+  // product page is the only place that is always current.
+  restock_available: (channel, data) =>
+    channel === "EMAIL"
+      ? {
+          subject: `${data.productName ?? "A product"} is back in stock`,
+          body: [
+            `Good news — ${data.productName ?? "a product"} (${
+              data.sku ?? ""
+            }) is back in stock at BD Commerce.`,
+            "",
+            "Stock may be limited, so please order soon. You are receiving this because you asked to be told when this item returned.",
+          ].join("\n"),
+        }
+      : {
+          subject: null,
+          body: `BD Commerce: ${data.productName ?? "an item"} (${
+            data.sku ?? ""
+          }) is back in stock. Order soon while it lasts.`,
+        },
 };
 
 export function renderNotification(

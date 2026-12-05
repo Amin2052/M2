@@ -203,3 +203,22 @@ drift from the two counters. Reservations are a separate ledger from movements �
 changes only `reserved`, while shipping changes both counters and writes a `SALE` movement.
 The nightly reconciliation compares `on_hand` with the sum of `quantity_delta` and `reserved`
 with the sum of the `ACTIVE` reservation quantities.
+
+## Phase 3 carry-over — significant-edit approvals
+
+| Table                     | Purpose                            | Key columns                                                                                                                                                                                                                             |
+| ------------------------- | ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `product_change_requests` | Queued edit to a published product | `product_id`, `status`, `summary`, `changed_fields` (text[]), `payload` (jsonb), `requested_by_id`, `reviewed_by_id`, `review_note`; partial unique index `product_change_requests_one_pending_key` keeps one `PENDING` row per product |
+
+The live product rows are untouched while a request is `PENDING`. Approval applies the stored
+payload and writes the next `product_revisions` row in the same transaction, so the version the
+customer sees and the version on record cannot disagree.
+
+## Phase 4 (continued) — restock subscriptions
+
+| Table                   | Purpose                               | Key columns                                                                                     |
+| ----------------------- | ------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `restock_subscriptions` | One "tell me when it is back" request | `variant_id`, `email` (citext), `locale`, `status`, `notified_at`; unique `(variant_id, email)` |
+
+There are no customer accounts, so the address is the only identifier. A restock change marks the
+matching `ACTIVE` rows `NOTIFIED` and writes one outbox notification per row.

@@ -9,6 +9,13 @@ const schema = z.object({
   OUTBOX_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(50).default(8),
   OUTBOX_LOCK_TIMEOUT_SECONDS: z.coerce.number().int().min(30).max(3_600).default(300),
   WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(50).default(5),
+  INVENTORY_EXPIRY_INTERVAL_MS: z.coerce.number().int().min(1_000).max(3_600_000).default(60_000),
+  INVENTORY_RECONCILE_INTERVAL_MS: z.coerce
+    .number()
+    .int()
+    .min(60_000)
+    .max(86_400_000)
+    .default(21_600_000),
 });
 
 export type WorkerEnv = z.infer<typeof schema>;

@@ -462,6 +462,7 @@ model Product {
   variants     ProductVariant[]
   media        ProductMedia[]
   revisions    ProductRevision[]
+  changeRequests ProductChangeRequest[]
 
   @@index([status, publishedAt])
   @@index([brandId])
@@ -577,6 +578,7 @@ model ProductVariant {
   stockLevel   StockLevel?
   stockMovements StockMovement[]
   stockReservations StockReservation[]
+  restockSubscriptions RestockSubscription[]
 
   @@index([productId, position])
   @@map("product_variants")
@@ -654,6 +656,61 @@ model StockReservation {
   @@index([variantId, status])
   @@index([status, expiresAt])
   @@map("stock_reservations")
+}
+
+/// A significant edit to a published product waits here until a publisher
+/// approves it. The live rows are untouched while a request is `PENDING`, so a
+/// half-finished edit can never reach the storefront.
+enum ProductChangeRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model ProductChangeRequest {
+  id            String                     @id @default(uuid()) @db.Uuid
+  productId     String                     @map("product_id") @db.Uuid
+  status        ProductChangeRequestStatus @default(PENDING)
+  summary       String
+  changedFields String[]                   @map("changed_fields")
+  /// The validated `ProductUpdateInput`, applied verbatim on approval.
+  payload       Json
+  note          String?
+  requestedById String                     @map("requested_by_id") @db.Uuid
+  requestedAt   DateTime                   @default(now()) @map("requested_at")
+  reviewedById  String?                    @map("reviewed_by_id") @db.Uuid
+  reviewedAt    DateTime?                  @map("reviewed_at")
+  reviewNote    String?                    @map("review_note")
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([productId, status])
+  @@index([status, requestedAt])
+  @@map("product_change_requests")
+}
+
+enum RestockSubscriptionStatus {
+  ACTIVE
+  NOTIFIED
+  CANCELLED
+}
+
+/// One "tell me when this variant is back" request. `(variant_id, email)` is
+/// unique, so asking twice is one row, not two messages.
+model RestockSubscription {
+  id         String                    @id @default(uuid()) @db.Uuid
+  variantId  String                    @map("variant_id") @db.Uuid
+  email      String                    @db.Citext
+  locale     Locale                    @default(en)
+  status     RestockSubscriptionStatus @default(ACTIVE)
+  notifiedAt DateTime?                 @map("notified_at")
+  createdAt  DateTime                  @default(now()) @map("created_at")
+
+  variant ProductVariant @relation(fields: [variantId], references: [id], onDelete: Cascade)
+
+  @@unique([variantId, email])
+  @@index([variantId, status])
+  @@map("restock_subscriptions")
 }
 
 model VariantOptionValue {

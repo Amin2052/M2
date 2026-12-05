@@ -196,3 +196,46 @@ export function buildCategoryTree<T extends TreeNode>(
 
   return roots;
 }
+
+export interface ExistingVariantStock {
+  sku: string;
+  onHand: number;
+  reserved: number;
+}
+
+export interface VariantReconciliationPlan {
+  create: string[];
+  update: string[];
+  remove: string[];
+  /** Variants the editor removed while they still hold stock. */
+  blocked: string[];
+}
+
+/**
+ * Compares the variants on the form with the rows already stored.
+ *
+ * Variants are matched by SKU, not by position, so editing a price keeps the
+ * row — and therefore its stock level and movement history — instead of deleting
+ * and recreating it. A variant that still holds stock cannot be dropped: the
+ * editor is told to zero it first rather than the stock silently disappearing.
+ */
+export function planVariantReconciliation(
+  existing: readonly ExistingVariantStock[],
+  incomingSkus: readonly string[],
+): VariantReconciliationPlan {
+  const normalise = (sku: string): string => sku.trim().toUpperCase();
+  const incoming = new Set(incomingSkus.map(normalise));
+  const current = new Set(existing.map((variant) => normalise(variant.sku)));
+
+  const plan: VariantReconciliationPlan = { create: [], update: [], remove: [], blocked: [] };
+  for (const sku of incoming) {
+    if (current.has(sku)) plan.update.push(sku);
+    else plan.create.push(sku);
+  }
+  for (const variant of existing) {
+    if (incoming.has(normalise(variant.sku))) continue;
+    if (variant.onHand > 0 || variant.reserved > 0) plan.blocked.push(variant.sku);
+    else plan.remove.push(variant.sku);
+  }
+  return plan;
+}

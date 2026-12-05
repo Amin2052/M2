@@ -1,10 +1,12 @@
 /** Shared API transport contracts (workplan section 7). */
 
+export * from "./approvals.js";
 export * from "./catalog.js";
 export * from "./identity.js";
 export * from "./inventory.js";
 export * from "./locale.js";
 export * from "./notifications.js";
+export * from "./restock.js";
 
 export const API_V1_PREFIX = "/api/v1";
 export const API_DEFAULT_VERSION = "v1";

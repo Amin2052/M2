@@ -1,5 +1,11 @@
 import { Inject, Injectable, Logger } from "@nestjs/common";
-import type { CatalogStatus, Locale, StaffActor } from "@bd/contracts";
+import type {
+  CatalogStatus,
+  Locale,
+  ProductChangeRequestSummary,
+  ProductUpdateResult,
+  StaffActor,
+} from "@bd/contracts";
 import type {
   BrandInput,
   CatalogStatusInput,
@@ -10,7 +16,9 @@ import type {
   ProductUpdateInput,
   ProductVariantInput,
   CatalogListQuery,
+  ChangeRequestListQuery,
 } from "@bd/validation";
+import { productUpdateSchema } from "@bd/validation";
 
 import { AUDIT_ACTIONS } from "../audit/audit.types.js";
 import { AuditService } from "../audit/audit.service.js";
@@ -21,11 +29,18 @@ import { PrismaService } from "../prisma/prisma.service.js";
 import {
   allowedTransitions,
   canTransition,
+  planVariantReconciliation,
   publishBlockers,
   slugify,
   uniqueSlug,
   unknownOptionKeys,
 } from "./catalog.domain.js";
+import {
+  approvalRequirement,
+  describeChange,
+  reviewProblem,
+  type SignificantEditField,
+} from "./product-approval.domain.js";
 import {
   catalogConflict,
   catalogInvalid,
@@ -634,111 +649,30 @@ export class CatalogAdminService {
     actor: StaffActor,
     id: string,
     input: ProductUpdateInput,
-  ): Promise<{ id: string; status: CatalogStatus }> {
-    const existing = await this.prisma.product.findFirst({
-      where: { id, deletedAt: null },
-      include: { translations: true },
-    });
-    if (!existing) throw catalogNotFound("Product");
+  ): Promise<ProductUpdateResult> {
+    const existing = await this.requireProduct(id);
+    await this.validateProductUpdate(input);
 
-    if (input.translations) await this.assertTranslationsUniquePerLocale(input.translations);
-    if (input.categoryIds) await this.assertCategoriesExist(input.categoryIds);
-    if (input.categoryIds && input.primaryCategoryId) {
-      if (!input.categoryIds.includes(input.primaryCategoryId)) {
-        throw catalogInvalid(
-          "The primary category must be one of the selected categories.",
-          "primaryCategoryId",
-        );
-      }
+    // A published product is the live storefront. Significant edits are queued so
+    // the approved version stays up until a publisher reviews them (ADR-023).
+    const requirement = approvalRequirement(existing.status as CatalogStatus, input);
+    if (requirement.required) {
+      const request = await this.queueChangeRequest(
+        actor,
+        id,
+        existing.code,
+        input,
+        requirement.fields,
+      );
+      return {
+        id,
+        status: existing.status as CatalogStatus,
+        applied: false,
+        changeRequestId: request.id,
+      };
     }
-    if (input.options && input.variants) this.assertOptionKeys(input.options, input.variants);
-    const translations = input.translations
-      ? await this.buildTranslations("product", input.translations, id)
-      : [];
 
-    await this.guardUnique(() =>
-      this.prisma.$transaction(async (tx) => {
-        await tx.product.update({
-          where: { id },
-          data: {
-            updatedById: actor.employeeId,
-            ...(input.brandId !== undefined ? { brandId: input.brandId ?? null } : {}),
-          },
-        });
-
-        for (const translation of translations) {
-          await tx.productTranslation.upsert({
-            where: { productId_locale: { productId: id, locale: translation.locale } },
-            create: {
-              productId: id,
-              locale: translation.locale,
-              name: translation.name,
-              slug: translation.slug,
-              shortDescription: "",
-              description: translation.description,
-              metaTitle: translation.metaTitle,
-              metaDescription: translation.metaDescription,
-            },
-            update: {
-              name: translation.name,
-              slug: translation.slug,
-              description: translation.description,
-              metaTitle: translation.metaTitle,
-              metaDescription: translation.metaDescription,
-            },
-          });
-        }
-
-        if (input.categoryIds && input.categoryIds.length > 0) {
-          const categoryIds = input.categoryIds;
-          const current = await tx.productCategory.findFirst({
-            where: { productId: id, isPrimary: true },
-            select: { categoryId: true },
-          });
-          const primary =
-            input.primaryCategoryId ??
-            (current && categoryIds.includes(current.categoryId)
-              ? current.categoryId
-              : categoryIds[0]);
-          await tx.productCategory.deleteMany({ where: { productId: id } });
-          await tx.productCategory.createMany({
-            data: categoryIds.map((categoryId) => ({
-              productId: id,
-              categoryId,
-              isPrimary: categoryId === primary,
-            })),
-          });
-        }
-
-        if (input.options && input.variants) {
-          // Variants point at option values, so they are replaced together. No
-          // inventory references a variant yet; that changes in Phase 4, when
-          // this becomes an upsert-by-sku reconciliation instead.
-          await tx.productVariant.deleteMany({ where: { productId: id } });
-          await tx.productOption.deleteMany({ where: { productId: id } });
-          const options = await Promise.all(
-            input.options.map((option) =>
-              tx.productOption.create({
-                data: {
-                  productId: id,
-                  code: option.code,
-                  sortOrder: option.sortOrder,
-                  translations: { create: option.translations },
-                  values: {
-                    create: option.values.map((value) => ({
-                      code: value.code,
-                      translations: { create: value.translations },
-                    })),
-                  },
-                },
-                include: { values: true },
-              }),
-            ),
-          );
-          await this.writeVariants(tx, id, input.variants, options);
-        }
-      }),
-    );
+    await this.applyUpdate(actor, id, input);
 
     await this.audit.recordStaffAction(actor, {
       action: AUDIT_ACTIONS.productUpdated,
@@ -748,7 +682,7 @@ export class CatalogAdminService {
       metadata: { fields: Object.keys(input) },
     });
 
-    return { id, status: existing.status as CatalogStatus };
+    return { id, status: existing.status as CatalogStatus, applied: true, changeRequestId: null };
   }
 
   async setProductStatus(
@@ -909,6 +843,487 @@ export class CatalogAdminService {
       metadata: { productId },
     });
     return { id: mediaId };
+  }
+
+  // --- Significant-edit approvals (P3-15) -----------------------------------
+
+  async listChangeRequests(query: ChangeRequestListQuery): Promise<{
+    items: ProductChangeRequestSummary[];
+    nextCursor: string | null;
+  }> {
+    const cursor = decodeAdminCursor(query.cursor);
+    const rows = await this.prisma.productChangeRequest.findMany({
+      where: {
+        ...(query.status ? { status: query.status } : {}),
+        ...(cursor
+          ? {
+              OR: [
+                { requestedAt: { lt: cursor.updatedAt } },
+                { requestedAt: cursor.updatedAt, id: { lt: cursor.id } },
+              ],
+            }
+          : {}),
+      },
+      include: {
+        product: {
+          select: {
+            code: true,
+            translations: { where: { locale: "en" }, select: { name: true } },
+          },
+        },
+      },
+      orderBy: [{ requestedAt: "desc" }, { id: "desc" }],
+      take: query.limit + 1,
+    });
+
+    const page = rows.slice(0, query.limit);
+    const last = page.at(-1);
+    const employeeIds = [
+      ...new Set(
+        page
+          .flatMap((row) => [row.requestedById, row.reviewedById])
+          .filter((value): value is string => typeof value === "string"),
+      ),
+    ];
+    const employees =
+      employeeIds.length > 0
+        ? await this.prisma.employee.findMany({
+            where: { id: { in: employeeIds } },
+            select: { id: true, employeeCode: true },
+          })
+        : [];
+    const codeById = new Map(employees.map((employee) => [employee.id, employee.employeeCode]));
+
+    return {
+      items: page.map((row) => ({
+        id: row.id,
+        productId: row.productId,
+        productCode: row.product.code,
+        productName: row.product.translations[0]?.name ?? "",
+        status: row.status as ProductChangeRequestSummary["status"],
+        summary: row.summary,
+        changedFields: row.changedFields,
+        note: row.note,
+        requestedById: row.requestedById,
+        requestedByCode: codeById.get(row.requestedById) ?? null,
+        requestedAt: row.requestedAt.toISOString(),
+        reviewedById: row.reviewedById,
+        reviewedByCode: row.reviewedById ? (codeById.get(row.reviewedById) ?? null) : null,
+        reviewedAt: row.reviewedAt?.toISOString() ?? null,
+        reviewNote: row.reviewNote,
+      })),
+      nextCursor:
+        rows.length > query.limit && last
+          ? encodeAdminCursor({ updatedAt: last.requestedAt, id: last.id })
+          : null,
+    };
+  }
+
+  /**
+   * Applies the stored payload to the live product and marks the request
+   * approved in one transaction, so a failure cannot leave a request that says
+   * "approved" while the storefront still shows the old text.
+   */
+  async approveChangeRequest(
+    actor: StaffActor,
+    requestId: string,
+    note?: string,
+  ): Promise<{ id: string; status: "APPROVED" }> {
+    const request = await this.getChangeRequestRow(requestId);
+    const problem = reviewProblem(request.status);
+    if (problem) throw catalogConflict("REQUEST_NOT_PENDING", problem);
+
+    const parsed = productUpdateSchema.safeParse(request.payload);
+    if (!parsed.success) {
+      throw catalogInvalid(
+        "The stored change no longer matches the editor's form. Ask the requester to submit it again.",
+        "payload",
+      );
+    }
+    // Re-check against today's catalog: a category may have been deleted since.
+    await this.validateProductUpdate(parsed.data);
+
+    await this.guardUnique(() =>
+      this.prisma.$transaction(async (tx) => {
+        const claimed = await tx.productChangeRequest.updateMany({
+          where: { id: requestId, status: "PENDING" },
+          data: {
+            status: "APPROVED",
+            reviewedById: actor.employeeId,
+            reviewedAt: new Date(),
+            reviewNote: note ?? null,
+          },
+        });
+        if (claimed.count === 0) {
+          throw catalogConflict("REQUEST_NOT_PENDING", "That change was already reviewed.");
+        }
+        await this.applyUpdate(actor, request.productId, parsed.data, tx);
+        await this.writeRevision(tx, request.productId, actor.employeeId);
+      }),
+    );
+
+    await this.audit.recordStaffAction(actor, {
+      action: AUDIT_ACTIONS.productChangeApproved,
+      entityType: "product_change_request",
+      entityId: requestId,
+      summary: `Approved a change to ${request.product.code}`,
+      metadata: {
+        productId: request.productId,
+        changedFields: request.changedFields,
+        note: note ?? null,
+      },
+    });
+
+    return { id: requestId, status: "APPROVED" };
+  }
+
+  /** The live product is untouched; the editor is told why it was refused. */
+  async rejectChangeRequest(
+    actor: StaffActor,
+    requestId: string,
+    note: string,
+  ): Promise<{ id: string; status: "REJECTED" }> {
+    const request = await this.getChangeRequestRow(requestId);
+    const updated = await this.prisma.productChangeRequest.updateMany({
+      where: { id: requestId, status: "PENDING" },
+      data: {
+        status: "REJECTED",
+        reviewedById: actor.employeeId,
+        reviewedAt: new Date(),
+        reviewNote: note,
+      },
+    });
+    if (updated.count === 0) {
+      throw catalogConflict(
+        "REQUEST_NOT_PENDING",
+        reviewProblem(request.status) ?? "That change was already reviewed.",
+      );
+    }
+
+    await this.audit.recordStaffAction(actor, {
+      action: AUDIT_ACTIONS.productChangeRejected,
+      entityType: "product_change_request",
+      entityId: requestId,
+      summary: `Rejected a change to ${request.product.code}`,
+      metadata: { productId: request.productId, note },
+    });
+
+    return { id: requestId, status: "REJECTED" };
+  }
+
+  private async getChangeRequestRow(id: string) {
+    const row = await this.prisma.productChangeRequest.findUnique({
+      where: { id },
+      include: { product: { select: { id: true, code: true, deletedAt: true } } },
+    });
+    if (!row || row.product.deletedAt) throw catalogNotFound("Change request");
+    return row;
+  }
+
+  private async queueChangeRequest(
+    actor: StaffActor,
+    productId: string,
+    productCode: string,
+    input: ProductUpdateInput,
+    fields: readonly SignificantEditField[],
+  ): Promise<{ id: string }> {
+    try {
+      const created = await this.prisma.productChangeRequest.create({
+        data: {
+          productId,
+          summary: describeChange(fields),
+          changedFields: [...fields],
+          payload: JSON.parse(JSON.stringify(input)) as Prisma.InputJsonValue,
+          requestedById: actor.employeeId,
+        },
+      });
+
+      await this.audit.recordStaffAction(actor, {
+        action: AUDIT_ACTIONS.productChangeRequested,
+        entityType: "product_change_request",
+        entityId: created.id,
+        summary: `Queued a change to published product ${productCode}`,
+        metadata: { productId, changedFields: [...fields] },
+      });
+
+      return { id: created.id };
+    } catch (error) {
+      if ((error as { code?: string }).code === "P2002") {
+        throw catalogConflict(
+          "CHANGE_ALREADY_PENDING",
+          "This product already has a change waiting for approval. Ask a publisher to review it first.",
+        );
+      }
+      throw error;
+    }
+  }
+
+  // --- Update internals -----------------------------------------------------
+
+  private async requireProduct(
+    id: string,
+  ): Promise<{ id: string; code: string; status: string; publishedAt: Date | null }> {
+    const row = await this.prisma.product.findFirst({
+      where: { id, deletedAt: null },
+      select: { id: true, code: true, status: true, publishedAt: true },
+    });
+    if (!row) throw catalogNotFound("Product");
+    return row;
+  }
+
+  private async validateProductUpdate(input: ProductUpdateInput): Promise<void> {
+    if (input.translations) await this.assertTranslationsUniquePerLocale(input.translations);
+    if (input.categoryIds) await this.assertCategoriesExist(input.categoryIds);
+    if (
+      input.categoryIds &&
+      input.primaryCategoryId &&
+      !input.categoryIds.includes(input.primaryCategoryId)
+    ) {
+      throw catalogInvalid(
+        "The primary category must be one of the selected categories.",
+        "primaryCategoryId",
+      );
+    }
+    if (input.options && input.variants) this.assertOptionKeys(input.options, input.variants);
+  }
+
+  /**
+   * Applies an already-validated update. Passing `tx` lets approval apply the
+   * payload and flip the request's status in one transaction.
+   */
+  private async applyUpdate(
+    actor: StaffActor,
+    id: string,
+    input: ProductUpdateInput,
+    tx?: Prisma.TransactionClient,
+  ): Promise<void> {
+    const translations = input.translations
+      ? await this.buildTranslations("product", input.translations, id)
+      : [];
+
+    const run = async (db: Prisma.TransactionClient): Promise<void> => {
+      await db.product.update({
+        where: { id },
+        data: {
+          updatedById: actor.employeeId,
+          ...(input.brandId !== undefined ? { brandId: input.brandId ?? null } : {}),
+        },
+      });
+
+      for (const translation of translations) {
+        await db.productTranslation.upsert({
+          where: { productId_locale: { productId: id, locale: translation.locale } },
+          create: {
+            productId: id,
+            locale: translation.locale,
+            name: translation.name,
+            slug: translation.slug,
+            shortDescription: "",
+            description: translation.description,
+            metaTitle: translation.metaTitle,
+            metaDescription: translation.metaDescription,
+          },
+          update: {
+            name: translation.name,
+            slug: translation.slug,
+            description: translation.description,
+            metaTitle: translation.metaTitle,
+            metaDescription: translation.metaDescription,
+          },
+        });
+      }
+
+      if (input.categoryIds && input.categoryIds.length > 0) {
+        const categoryIds = input.categoryIds;
+        const current = await db.productCategory.findFirst({
+          where: { productId: id, isPrimary: true },
+          select: { categoryId: true },
+        });
+        const primary =
+          input.primaryCategoryId ??
+          (current && categoryIds.includes(current.categoryId)
+            ? current.categoryId
+            : categoryIds[0]);
+        await db.productCategory.deleteMany({ where: { productId: id } });
+        await db.productCategory.createMany({
+          data: categoryIds.map((categoryId) => ({
+            productId: id,
+            categoryId,
+            isPrimary: categoryId === primary,
+          })),
+        });
+      }
+
+      if (input.options && input.variants) {
+        // Options are replaced, variants are reconciled by SKU (P4-07): a variant
+        // row carries the stock level, so deleting it would delete its stock.
+        const options = await this.replaceOptions(db, id, input.options);
+        await this.reconcileVariants(db, id, input.variants, options);
+      }
+    };
+
+    if (tx) {
+      await run(tx);
+      return;
+    }
+    await this.guardUnique(() => this.prisma.$transaction(run));
+  }
+
+  private async replaceOptions(
+    tx: Prisma.TransactionClient,
+    productId: string,
+    options: ProductOptionInput[],
+  ): Promise<{ code: string; values: { id: string; code: string }[] }[]> {
+    // Variant↔value links point at the old ids, so they are dropped first; the
+    // variants themselves stay and are relinked below.
+    await tx.variantOptionValue.deleteMany({ where: { variant: { productId } } });
+    await tx.productOption.deleteMany({ where: { productId } });
+
+    const created: { code: string; values: { id: string; code: string }[] }[] = [];
+    for (const option of options) {
+      const saved = await tx.productOption.create({
+        data: {
+          productId,
+          code: option.code,
+          sortOrder: option.sortOrder,
+          translations: { create: option.translations },
+          values: {
+            create: option.values.map((value) => ({
+              code: value.code,
+              translations: { create: value.translations },
+            })),
+          },
+        },
+        include: { values: true },
+      });
+      created.push({
+        code: saved.code,
+        values: saved.values.map((value) => ({ id: value.id, code: value.code })),
+      });
+    }
+    return created;
+  }
+
+  private async reconcileVariants(
+    tx: Prisma.TransactionClient,
+    productId: string,
+    variants: ProductVariantInput[],
+    options: { code: string; values: { id: string; code: string }[] }[],
+  ): Promise<void> {
+    const existing = await tx.productVariant.findMany({
+      where: { productId },
+      select: {
+        id: true,
+        sku: true,
+        stockLevel: { select: { onHand: true, reserved: true } },
+      },
+    });
+
+    const plan = planVariantReconciliation(
+      existing.map((variant) => ({
+        sku: variant.sku,
+        onHand: variant.stockLevel?.onHand ?? 0,
+        reserved: variant.stockLevel?.reserved ?? 0,
+      })),
+      variants.map((variant) => variant.sku),
+    );
+
+    if (plan.blocked.length > 0) {
+      throw catalogConflict(
+        "VARIANT_IN_STOCK",
+        `These variants still hold stock and cannot be removed: ${plan.blocked.join(
+          ", ",
+        )}. Set their quantity to zero or keep them inactive.`,
+      );
+    }
+
+    const foreign = await tx.productVariant.findMany({
+      where: { sku: { in: variants.map((variant) => variant.sku) }, productId: { not: productId } },
+      select: { sku: true },
+    });
+    if (foreign.length > 0) {
+      throw catalogConflict(
+        "SKU_TAKEN",
+        `These SKUs already belong to another product: ${foreign
+          .map((variant) => variant.sku)
+          .join(", ")}.`,
+      );
+    }
+
+    const existingBySku = new Map(existing.map((variant) => [variant.sku.toUpperCase(), variant]));
+    const removeIds = existing
+      .filter((variant) => plan.remove.includes(variant.sku))
+      .map((variant) => variant.id);
+    if (removeIds.length > 0) {
+      await tx.productVariant.deleteMany({ where: { id: { in: removeIds } } });
+    }
+
+    const valueIdByKey = new Map<string, string>();
+    for (const option of options) {
+      for (const value of option.values) {
+        valueIdByKey.set(`${option.code}:${value.code}`, value.id);
+      }
+    }
+
+    for (const [index, variant] of variants.entries()) {
+      const data = {
+        pricePoisha: variant.pricePoisha,
+        compareAtPricePoisha: variant.compareAtPricePoisha ?? null,
+        weightGrams: variant.weightGrams ?? null,
+        status: variant.status,
+        position: index,
+      };
+      const current = existingBySku.get(variant.sku.toUpperCase());
+      const saved = current
+        ? await tx.productVariant.update({ where: { id: current.id }, data, select: { id: true } })
+        : await tx.productVariant.create({
+            data: { productId, sku: variant.sku, ...data },
+            select: { id: true },
+          });
+
+      const links = variant.optionKeys.map((key) => {
+        const optionValueId = valueIdByKey.get(key);
+        if (!optionValueId) {
+          throw catalogInvalid(`${variant.sku}: unknown option ${key}`, "variants");
+        }
+        return { variantId: saved.id, optionValueId };
+      });
+      if (links.length > 0) {
+        await tx.variantOptionValue.createMany({ data: links, skipDuplicates: true });
+      }
+    }
+  }
+
+  private async writeRevision(
+    tx: Prisma.TransactionClient,
+    productId: string,
+    publishedById: string,
+  ): Promise<void> {
+    const snapshot = await tx.product.findUniqueOrThrow({
+      where: { id: productId },
+      include: {
+        translations: true,
+        categories: true,
+        variants: true,
+        options: {
+          include: { translations: true, values: { include: { translations: true } } },
+        },
+        media: true,
+      },
+    });
+    const last = await tx.productRevision.findFirst({
+      where: { productId },
+      orderBy: { revisionNumber: "desc" },
+      select: { revisionNumber: true },
+    });
+    await tx.productRevision.create({
+      data: {
+        productId,
+        revisionNumber: (last?.revisionNumber ?? 0) + 1,
+        snapshot: JSON.parse(JSON.stringify(snapshot)) as object,
+        publishedById,
+      },
+    });
   }
 
   // --- Internals ------------------------------------------------------------

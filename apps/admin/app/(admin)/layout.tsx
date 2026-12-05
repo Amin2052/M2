@@ -18,6 +18,7 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   { href: "/dashboard", label: "Overview", permission: null },
   { href: "/catalog", label: "Catalog", permission: "catalog.view" },
+  { href: "/catalog/change-requests", label: "Change approvals", permission: "catalog.publish" },
   { href: "/settings", label: "Settings", permission: "settings.view" },
   { href: "/audit", label: "Audit log", permission: "audit.view" },
 ];

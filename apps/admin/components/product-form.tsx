@@ -85,6 +85,7 @@ export function ProductForm({ mode, productId, initial, categories, brands }: Pr
   const [form, setForm] = useState<AdminProductFormState>(initial);
   const [errors, setErrors] = useState<Record<string, string[]>>({});
   const [serverError, setServerError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   function set<K extends keyof AdminProductFormState>(
@@ -126,6 +127,7 @@ export function ProductForm({ mode, productId, initial, categories, brands }: Pr
   async function onSubmit(event: React.FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
     setServerError(null);
+    setNotice(null);
 
     const result = buildProductPayload(form);
     if (!result.ok) {
@@ -142,10 +144,21 @@ export function ProductForm({ mode, productId, initial, categories, brands }: Pr
           body: result.payload,
         });
       } else {
-        await apiRequest<{ id: string }>(`/admin/catalog/products/${productId}`, {
-          method: "PATCH",
-          body: result.payload,
-        });
+        const saved = await apiRequest<{ applied: boolean; changeRequestId: string | null }>(
+          `/admin/catalog/products/${productId}`,
+          {
+            method: "PATCH",
+            body: result.payload,
+          },
+        );
+        if (!saved.applied) {
+          // The live product is unchanged: a publisher has to approve this first.
+          setNotice(
+            "Submitted for approval. The live product keeps its current content until a publisher approves the change.",
+          );
+          setSaving(false);
+          return;
+        }
       }
       router.push("/catalog");
       router.refresh();
@@ -183,6 +196,7 @@ export function ProductForm({ mode, productId, initial, categories, brands }: Pr
       </header>
 
       {serverError ? <Alert tone="error">{serverError}</Alert> : null}
+      {notice ? <Alert tone="success">{notice}</Alert> : null}
       <ErrorList errors={errors} />
 
       <Section title="Basics" description="The code is internal; customers only see the names.">

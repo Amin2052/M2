@@ -1,10 +1,18 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from "@nestjs/common";
-import type { CatalogStatus, StaffActor } from "@bd/contracts";
+import type {
+  CatalogStatus,
+  ProductChangeRequestSummary,
+  ProductUpdateResult,
+  StaffActor,
+} from "@bd/contracts";
 import {
   adminCatalogListQuerySchema,
   brandInputSchema,
   catalogStatusSchema,
   categoryInputSchema,
+  changeRequestApproveSchema,
+  changeRequestListQuerySchema,
+  changeRequestRejectSchema,
   productCreateSchema,
   productMediaInputSchema,
   productUpdateSchema,
@@ -136,13 +144,17 @@ export class CatalogAdminController {
     return this.catalog.createProduct(staff, parseInput(productCreateSchema, body));
   }
 
+  /**
+   * Editing a published product queues the change instead of applying it; the
+   * response's `applied` flag tells the editor which happened.
+   */
   @Patch("products/:id")
   @RequirePermissions("catalog.edit")
   async updateProduct(
     @CurrentStaff() staff: StaffActor,
     @Param("id") id: string,
     @Body() body: unknown,
-  ): Promise<{ id: string; status: CatalogStatus }> {
+  ): Promise<ProductUpdateResult> {
     return this.catalog.updateProduct(staff, id, parseInput(productUpdateSchema, body));
   }
 
@@ -183,5 +195,38 @@ export class CatalogAdminController {
     @Param("mediaId") mediaId: string,
   ): Promise<{ id: string }> {
     return this.catalog.removeMedia(staff, id, mediaId);
+  }
+
+  // --- Significant-edit approvals (P3-15) ---------------------------------
+
+  @Get("change-requests")
+  @RequirePermissions("catalog.view")
+  async changeRequests(@Query() query: unknown): Promise<{
+    items: ProductChangeRequestSummary[];
+    nextCursor: string | null;
+  }> {
+    return this.catalog.listChangeRequests(parseInput(changeRequestListQuerySchema, query));
+  }
+
+  @Post("change-requests/:id/approve")
+  @RequirePermissions("catalog.publish")
+  async approveChangeRequest(
+    @CurrentStaff() staff: StaffActor,
+    @Param("id") id: string,
+    @Body() body: unknown,
+  ): Promise<{ id: string; status: "APPROVED" }> {
+    const { note } = parseInput(changeRequestApproveSchema, body ?? {});
+    return this.catalog.approveChangeRequest(staff, id, note);
+  }
+
+  @Post("change-requests/:id/reject")
+  @RequirePermissions("catalog.publish")
+  async rejectChangeRequest(
+    @CurrentStaff() staff: StaffActor,
+    @Param("id") id: string,
+    @Body() body: unknown,
+  ): Promise<{ id: string; status: "REJECTED" }> {
+    const { note } = parseInput(changeRequestRejectSchema, body ?? {});
+    return this.catalog.rejectChangeRequest(staff, id, note);
   }
 }

@@ -71,26 +71,27 @@ schema diff equals `0001`–`0007` (30 tables, 11 enums), scope check passes.
 
 ### Carried from the Phase 3 gate (must close before the Phase 10 launch gate)
 
-| ID    | Task                                                             | Status  | Why it is open                                                                           |
-| ----- | ---------------------------------------------------------------- | ------- | ---------------------------------------------------------------------------------------- |
-| P3-15 | Significant-edit approval while the published version stays live | TODO    | Required by workplan §2; today an edit to a published product goes live immediately (H1) |
-| P3-13 | `sitemap.xml`, `robots.txt`, product JSON-LD                     | TODO    | Technical-SEO half of Phase 3 never reached (M1)                                         |
-| P3-14 | `SearchService` extraction and a measured search spike           | TODO    | Needs PostgreSQL and a realistic row count (M2, B-2)                                     |
-| P3-10 | OpenAPI for settings, audit and password-reset routes            | TODO    | Catalog paths are documented; these three are not (M3)                                   |
-| P3-11 | Media upload to object storage                                   | BLOCKED | Needs bucket credentials the owner has not supplied (M4, P9)                             |
-| P3-12 | Cookie centre                                                    | TODO    | Scheduled with the Phase 9 consent work                                                  |
+| ID    | Task                                                             | Status  | Why it is open                                                                                                                                        |
+| ----- | ---------------------------------------------------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| P3-15 | Significant-edit approval while the published version stays live | DONE    | `product_change_requests` (`0009`), `product-approval.domain.ts` + 11 tests, approve/reject endpoints, `/catalog/change-requests` admin page; ADR-023 |
+| P3-13 | `sitemap.xml`, `robots.txt`, product JSON-LD                     | TODO    | Technical-SEO half of Phase 3 never reached (M1)                                                                                                      |
+| P3-14 | `SearchService` extraction and a measured search spike           | TODO    | Needs PostgreSQL and a realistic row count (M2, B-2)                                                                                                  |
+| P3-10 | OpenAPI for settings, audit and password-reset routes            | TODO    | Catalog paths are documented; these three are not (M3)                                                                                                |
+| P3-11 | Media upload to object storage                                   | BLOCKED | Needs bucket credentials the owner has not supplied (M4, P9)                                                                                          |
+| P3-12 | Cookie centre                                                    | TODO    | Scheduled with the Phase 9 consent work                                                                                                               |
 
-## Phase 4 — Inventory — IN PROGRESS
+## Phase 4 — Inventory — IN PROGRESS (slice 2 done, gate not run)
 
-| ID    | Task                                                               | Status | Evidence |
-| ----- | ------------------------------------------------------------------ | ------ | -------- |
-| P4-01 | `stock_levels` / `stock_movements` / `stock_reservations` + `0008` | TODO   |          |
-| P4-02 | Atomic reserve/release/deduct with `on_hand >= reserved >= 0`      | TODO   |          |
-| P4-03 | Admin adjustment with reason, before/after values and audit        | TODO   |          |
-| P4-04 | CSV bulk quantity update                                           | TODO   |          |
-| P4-05 | Low-stock thresholds and restock subscriptions                     | TODO   |          |
-| P4-06 | Expiry and nightly reconciliation jobs                             | TODO   |          |
-| P4-07 | Variant reconciliation for edits (ADR-020 deferral)                | TODO   |          |
+| ID    | Task                                                               | Status | Evidence                                                                                                                                  |
+| ----- | ------------------------------------------------------------------ | ------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| P4-01 | `stock_levels` / `stock_movements` / `stock_reservations` + `0008` | DONE   | migration `0008_inventory`; diff-verified, not applied locally (B-2)                                                                      |
+| P4-02 | Atomic reserve/release/deduct with `on_hand >= reserved >= 0`      | DONE   | `inventory.service.ts` conditional `UPDATE`; 27 domain tests                                                                              |
+| P4-03 | Admin adjustment with reason, before/after values and audit        | DONE   | `POST /admin/inventory/stock/:variantId/adjust`; audited                                                                                  |
+| P4-04 | CSV bulk quantity update                                           | DONE   | `parseStockCsv` + `POST /stock/bulk`, per-line failures                                                                                   |
+| P4-05 | Low-stock thresholds and restock subscriptions                     | DONE   | `restock_subscriptions` (`0010`), public subscribe endpoint, `InventoryAlertsService`, `restock_available` template; 11 alert tests       |
+| P4-06 | Expiry and nightly reconciliation jobs                             | DONE   | `apps/worker/src/inventory.jobs.ts` + 5 scheduler tests; env-tunable intervals                                                            |
+| P4-07 | Variant reconciliation for edits (ADR-020 deferral)                | DONE   | `planVariantReconciliation` + 6 tests; `reconcileVariants` keeps variant rows (and their stock) by SKU, refuses removing stocked variants |
+| P4-08 | Admin stock screens (list, adjust, movements, bulk CSV)            | TODO   | API ready (`/admin/inventory/**`); no UI yet                                                                                              |
 
 ## Cross-phase backlog
 
